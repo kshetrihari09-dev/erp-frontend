@@ -14,14 +14,15 @@ vi.mock('framer-motion', async () => {
   return { motion: new Proxy({}, { get: (_t, tag: string) => make(tag) }), AnimatePresence: ({ children }: any) => children }
 })
 
-const { hooks, navigate, productsList, printSpy, pdfSpy } = vi.hoisted(() => ({
+const { hooks, navigate, productsList, printSpy, pdfSpy, printInfo, reservePrints } = vi.hoisted(() => ({
   hooks: { useSales: vi.fn(), useSale: vi.fn() }, navigate: vi.fn(), productsList: vi.fn(), printSpy: vi.fn(), pdfSpy: vi.fn(),
+  printInfo: vi.fn(), reservePrints: vi.fn(),
 }))
 // The existing print engine is spied on (jsdom cannot print) — the preview modal itself is the real one.
 vi.mock('@/components/print/usePrint', async (orig) => ({ ...(await orig<any>()), usePrint: () => ({ print: printSpy, downloadPDF: pdfSpy }) }))
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<any>()), useNavigate: () => navigate }))
 vi.mock('@/hooks/useQuery', async (orig) => ({ ...(await orig<any>()), useSales: hooks.useSales, useSale: hooks.useSale }))
-vi.mock('@/services/api', async (orig) => ({ ...(await orig<any>()), productsAPI: { list: productsList } }))
+vi.mock('@/services/api', async (orig) => ({ ...(await orig<any>()), productsAPI: { list: productsList }, salesAPI: { printInfo, reservePrints } }))
 
 import RecentSales from './RecentSales'
 import useAuthStore from '@/store/authStore'
@@ -44,10 +45,19 @@ const DETAIL: Record<string, any> = {
 }
 const COMPANY: any = { id: 'c', name: 'Zerthix Pharma', address: 'Butwal', phone: '071', pan_no: '600', date_system: 'AD', invoice_prefix: 'INV', currency: 'NPR', vat_percent: 0 }
 
+let serverCount = 0
 let salesState: any, saleState: (id: string) => any
 const setSales = (over: any = {}) => { salesState = { data: { data: LIST, pagination: { total: 20, totalPages: 3 } }, isLoading: false, isError: false, ...over } }
 beforeEach(() => {
-  navigate.mockReset(); productsList.mockReset(); printSpy.mockReset(); pdfSpy.mockReset(); productsList.mockResolvedValue({ data: { data: [{ id: 'a', unit: 'Strip', mrp: 120 }, { id: 'b', unit: 'Box', mrp: 55 }, { id: 'c', unit: 'Pcs', mrp: 90 }] } })
+  navigate.mockReset(); productsList.mockReset(); printSpy.mockReset(); pdfSpy.mockReset();
+  // A tiny stand-in for the server's per-invoice print counter (the real one is atomic in Postgres — see the backend test).
+  serverCount = 0; printInfo.mockReset(); reservePrints.mockReset()
+  printInfo.mockImplementation(async () => ({ data: { data: { next_print_no: serverCount + 1 } } }))
+  reservePrints.mockImplementation(async (_id: string, b: any) => {
+    const n = b.count ?? 1; const nums = Array.from({ length: n }, (_, i) => serverCount + 1 + i); serverCount += n
+    return { data: { data: { print_numbers: nums, labels: nums.map(x => x <= 1 ? 'ORIGINAL BILL' : `COPY OF ORIGINAL - ${x - 1}`), print_count: serverCount } } }
+  })
+ productsList.mockResolvedValue({ data: { data: [{ id: 'a', unit: 'Strip', mrp: 120 }, { id: 'b', unit: 'Box', mrp: 55 }, { id: 'c', unit: 'Pcs', mrp: 90 }] } })
   setSales(); hooks.useSales.mockImplementation(() => salesState)
   saleState = (id) => ({ data: DETAIL[id], isLoading: false, isError: false, error: null, refetch: vi.fn(), isFetching: false })
   hooks.useSale.mockImplementation((id: string) => saleState(id))
@@ -146,10 +156,11 @@ describe('print system', () => {
   it('Print and Download PDF in the preview act on THIS invoice', async () => {
     renderIt(); fireEvent.click(rowFor('INV-0002')); await waitFor(() => expect(invoiceText()).toContain('Cetrizine Tabs'))
     fireEvent.click(screen.getAllByRole('button', { name: /^print/i })[0])
-    expect(printSpy).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
     expect(printSpy.mock.calls[0][1]).toMatchObject({ voucherNo: 'INV-0002', type: 'SALE', partyName: 'Other Pharma Ltd', amount: 480 })
+    expect(reservePrints.mock.calls[0][0]).toBe('s2')                         // the counter that moved is THIS invoice's
     fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
-    expect(pdfSpy).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(pdfSpy).toHaveBeenCalledTimes(1))
     expect(pdfSpy.mock.calls[0][1]).toBe('INV-0002.pdf')                      // file named after THIS invoice
   })
   it('honours the configured template (company header and layout come from the template store)', async () => {
@@ -163,13 +174,39 @@ describe('print system', () => {
     useTemplateStore.getState().setTemplate?.({ layout: 'boxed' } as any)
     fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(productsList).toHaveBeenCalledWith({ limit: 500 }))
   })
-  it('re-print counter goes up once per opening, not on re-renders', async () => {
+  it('opening the preview does NOT count as a print: it only shows the label the next print will carry', async () => {
     renderIt()
-    fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('Paracetamol 500'))
-    expect(JSON.parse(localStorage.getItem('erp_reprint_counts') || '{}')['INV-0001']).toBe(1)
+    fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
     fireEvent.keyDown(window, { key: 'Escape' }); await waitFor(() => expect(screen.queryByText('Paracetamol 500')).toBeNull())
-    fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('Paracetamol 500'))
-    expect(JSON.parse(localStorage.getItem('erp_reprint_counts') || '{}')['INV-0001']).toBe(2)
+    fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+    expect(reservePrints).not.toHaveBeenCalled(); expect(serverCount).toBe(0)
+    expect(localStorage.getItem('erp_reprint_counts')).toBeNull()               // nothing is counted in the browser
+  })
+  it('first print = ORIGINAL BILL, then COPY OF ORIGINAL - 1, - 2 … (numbers come from the server, one per print)', async () => {
+    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+    const printBtn = () => screen.getAllByRole('button', { name: /^print/i })[0]
+    fireEvent.click(printBtn()); await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
+    expect(printSpy.mock.calls[0][1].copyLabels).toEqual(['ORIGINAL BILL'])
+    await waitFor(() => expect(invoiceText()).toContain('COPY OF ORIGINAL - 1'))   // preview now shows the NEXT label
+    fireEvent.click(printBtn()); await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(2))
+    expect(printSpy.mock.calls[1][1].copyLabels).toEqual(['COPY OF ORIGINAL - 1'])
+    await waitFor(() => expect(invoiceText()).toContain('COPY OF ORIGINAL - 2'))
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i })); await waitFor(() => expect(pdfSpy).toHaveBeenCalledTimes(1))
+    expect(pdfSpy.mock.calls[0][2].copyLabels).toEqual(['COPY OF ORIGINAL - 2'])    // PDF save is a print too, same sequence
+    expect(serverCount).toBe(3)
+  })
+  it('the label printed is the one the SERVER issued, even if another user printed meanwhile', async () => {
+    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+    serverCount = 4                                                              // someone else printed this invoice 4 times
+    fireEvent.click(screen.getAllByRole('button', { name: /^print/i })[0]); await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
+    expect(printSpy.mock.calls[0][1].copyLabels).toEqual(['COPY OF ORIGINAL - 4'])
+  })
+  it('if the server cannot be reached nothing is printed (no unnumbered or wrongly numbered bill)', async () => {
+    reservePrints.mockRejectedValueOnce(new Error('offline'))
+    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+    fireEvent.click(screen.getAllByRole('button', { name: /^print/i })[0])
+    await waitFor(() => expect(reservePrints).toHaveBeenCalledTimes(1))
+    expect(printSpy).not.toHaveBeenCalled()
   })
 })
 

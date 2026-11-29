@@ -56,6 +56,12 @@ export interface PrintData {
    *  tax invoice (requirement #9). Once synced, re-printing from the
    *  Sales list uses the server's real record and this is simply absent. */
   offlinePending?: boolean
+  /** Id of the saved sales invoice. Present → prints of this document are counted on the server (see PrintPreviewModal)
+   *  and labelled ORIGINAL BILL / COPY OF ORIGINAL - n. Absent (purchases, vouchers, offline-pending sales) → no label. */
+  saleId?: string
+  /** The label to print on this document ("ORIGINAL BILL" / "COPY OF ORIGINAL - 1" …). Set by PrintPreviewModal from the
+   *  server's print number — never by callers. Drawn once, by InvoiceTemplate, so every layout and paper size shows it. */
+  printLabel?: string
   /** Extra document details used ONLY by the Pharma invoice layout (PharmaInvoiceTemplate). The standard
    *  layout ignores all of it, so filling these in never changes how the standard invoice prints. */
   extra?: PrintExtra
@@ -509,14 +515,36 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
 // eslint-disable-next-line react/display-name
 const InvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>((props, ref) => {
   const layout = props.tpl?.layout
-  const eligible = (props.size ?? 'a4') === 'a4'
+  const size = props.size ?? 'a4'
+  const eligible = size === 'a4'
     && props.data.type === 'SALE'
     && (props.data.items?.length ?? 0) > 0
-  if (eligible && layout === 'pharma') return <PharmaInvoiceTemplate ref={ref} data={props.data} copyLabel={props.copyLabel} tpl={props.tpl} />
-  if (eligible && layout === 'commercial') return <CommercialInvoiceTemplate ref={ref} data={props.data} copyLabel={props.copyLabel} tpl={props.tpl} />
-  if (eligible && layout === 'soldto') return <SoldToInvoiceTemplate ref={ref} data={props.data} copyLabel={props.copyLabel} tpl={props.tpl} />
-  if (eligible && layout === 'boxed')  return <BoxedInvoiceTemplate  ref={ref} data={props.data} copyLabel={props.copyLabel} tpl={props.tpl} />
-  return <StandardInvoiceTemplate ref={ref} {...props} />
+  const layoutEl = (r: React.Ref<HTMLDivElement> | undefined, copyLabel: string | undefined) => {
+    if (eligible && layout === 'pharma') return <PharmaInvoiceTemplate ref={r} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
+    if (eligible && layout === 'commercial') return <CommercialInvoiceTemplate ref={r} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
+    if (eligible && layout === 'soldto') return <SoldToInvoiceTemplate ref={r} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
+    if (eligible && layout === 'boxed')  return <BoxedInvoiceTemplate  ref={r} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
+    return <StandardInvoiceTemplate ref={r} {...props} copyLabel={copyLabel} />
+  }
+
+  // No print label (every non-sales document, offline-pending sales, Settings preview): exactly the layout as before.
+  const label = props.data.printLabel
+  if (!label) return layoutEl(ref, props.copyLabel)
+
+  // Labelled sale: the label sits above the unchanged layout. The wrapper takes the ref, so print / PDF (which clone
+  // that node) include it. `data-print-label` lets usePrint give each physical copy its own number.
+  // (The standard layout's tiny "ORIGINAL" corner tag would contradict a copy, so it is blanked here.)
+  const isA4 = size === 'a4'
+  return (
+    <div ref={ref}>
+      <div data-print-label style={{
+        display: 'table', margin: isA4 ? '0 auto 8px' : '0 auto 5px', padding: isA4 ? '3px 14px' : '2px 8px',
+        border: '1.5px solid #000', color: '#000', background: '#fff', fontFamily: "'Segoe UI', Arial, sans-serif",
+        fontWeight: 800, letterSpacing: '1px', textAlign: 'center', fontSize: isA4 ? '13px' : '10px', lineHeight: 1.4,
+      }}>{label}</div>
+      {layoutEl(undefined, '')}
+    </div>
+  )
 })
 
 export default InvoiceTemplate

@@ -188,6 +188,10 @@ export const productsAPI = {
 }
 
 // ─── Sales ────────────────────────────────────────────────────────────────────
+export interface SalePrintInfo { sale_id: string; invoice_no: string; print_count: number; next_print_no: number; next_label: string;
+  history: { print_no: number; label: string; printed_at: string; user_id: string | null; user_name: string | null; source: string; paper_size: string | null }[] }
+export interface SalePrintReservation { sale_id: string; invoice_no: string; print_numbers: number[]; labels: string[]; print_count: number }
+
 export const salesAPI = {
   list:   (params?: Params) => http.get<ApiResponse<Sale[]>>('/sales', { params }),
   get:    (id: string)      => http.get<ApiResponse<Sale>>(`/sales/${id}`),
@@ -200,6 +204,11 @@ export const salesAPI = {
     client_txn_id?: string
   }) => http.post<ApiResponse<Sale>>('/sales', data),
   cancel: (id: string, data?: { reason?: string }) => http.put(`/sales/${id}/cancel`, data || {}),
+  /** Read-only: prints so far + the print number the NEXT print will get. Never changes anything. */
+  printInfo: (id: string) => http.get<ApiResponse<SalePrintInfo>>(`/sales/${id}/prints`),
+  /** Call when a print / PDF save STARTS: atomically reserves the next print number(s) on the server. */
+  reservePrints: (id: string, data: { count?: number; source?: 'print' | 'pdf' | 'duplicate'; paper_size?: string }) =>
+    http.post<ApiResponse<SalePrintReservation>>(`/sales/${id}/prints`, data),
   stats:  (params?: Params) => http.get<ApiResponse<DashboardStats>>('/sales/summary/stats', { params }),
   /**
    * Sales List inline edit — updates ONLY payment_mode on an existing sale.

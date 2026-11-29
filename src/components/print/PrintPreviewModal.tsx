@@ -24,7 +24,7 @@
  */
 
 import { useRef, useEffect, useState, useCallback } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Maximize2, X, CheckCircle2 } from 'lucide-react'
 import { fmt } from '@/utils'
@@ -32,6 +32,8 @@ import { formatDisplayDate, type DateSystem } from '@/utils/dateSystem'
 import { useShortcutScope } from '@/hooks/useKeyboardShortcuts'
 import { htmlToPdfBlob } from '@/utils/htmlToPdfBlob'
 import { uploadDocumentToCloud } from '@/components/cloudStorage/CloudBackupButton'
+import { salesAPI } from '@/services/api'
+import { printLabel } from '@/utils/printLabel'
 import useUIStore from '@/store/uiStore'
 import useAuthStore from '@/store/authStore'
 import useTemplateStore from '@/store/templateStore'
@@ -107,7 +109,49 @@ export default function PrintPreviewModal({
   // Mobile is always a fullscreen, app-like modal
   const effectiveFullscreen = isMobile || fullscreen
 
-  const printData: PrintData | null = data ? resolvePrintData(data, company) : null
+  // ── Server-side print numbering (sales invoices only) ──────────────────────────────────────────────────────────
+  // `displayNo` is the print number the paper currently shows. While previewing it is the NEXT number (read-only
+  // lookup — opening the preview never counts). When a print / PDF save starts, the server issues the real number
+  // (POST /sales/:id/prints, atomic) and that is what gets printed, even if someone else printed in the meantime.
+  const saleId = data?.type === 'SALE' && !data.offlinePending ? data.saleId : undefined
+  const [displayNo, setDisplayNo] = useState<number | null>(null)
+  const busyRef = useRef(false)
+  useEffect(() => {
+    setDisplayNo(null)
+    if (!open || !saleId) return
+    let cancelled = false
+    salesAPI.printInfo(saleId)
+      .then(r => { if (!cancelled) setDisplayNo(r.data.data.next_print_no) })
+      .catch(() => {})                       // preview just shows no label; printing still asks the server for the number
+    return () => { cancelled = true }
+  }, [open, saleId])
+
+  const resolved = data ? resolvePrintData(data, company) : null
+  const printData: PrintData | null = resolved && saleId && displayNo
+    ? { ...resolved, printLabel: printLabel(displayNo), extra: { ...resolved.extra, reprintCount: displayNo - 1 } }
+    : resolved
+
+  /** Runs `run` (which prints / exports the paper) with the server-issued label on it. Non-sales documents run as before.
+   *  If the server can't be reached nothing is printed — an unnumbered or wrongly numbered bill is never produced. */
+  const withPrintNumber = useCallback(async (
+    source: 'print' | 'pdf' | 'duplicate', run: (labels?: string[]) => void | Promise<void>,
+  ) => {
+    if (!saleId) { await run(); return }
+    if (busyRef.current) return
+    busyRef.current = true
+    try {
+      let out
+      try {
+        out = (await salesAPI.reservePrints(saleId, { count: source === 'pdf' ? 1 : copies, source, paper_size: size })).data.data
+      } catch (e: any) {
+        toastError('Nothing was printed', e?.response?.data?.message || 'Could not record this print on the server. Check your connection and try again.')
+        return
+      }
+      flushSync(() => setDisplayNo(out.print_numbers[0]))     // paint the issued label into the paper before it is cloned
+      await run(out.labels)
+      setDisplayNo(out.print_count + 1)                       // the preview now shows what the next print will carry
+    } finally { busyRef.current = false }
+  }, [saleId, copies, size, toastError])
 
   useEffect(() => {
     if (open && autoprint && printData) {
@@ -127,9 +171,11 @@ export default function PrintPreviewModal({
   }, [open, size, copies, moreOpen])
 
   const handlePrint = useCallback(() => {
-    if (!printData || !printRef.current) return
+    if (!printData) return
+    return withPrintNumber('print', (labels) => {
+    if (!printRef.current) return
     print(printRef, {
-      size, copies,
+      size, copies, copyLabels: labels,
       voucherNo: printData.voucherNo,
       type:      printData.type,
       partyName: printData.partyName,
@@ -138,26 +184,34 @@ export default function PrintPreviewModal({
       marginMM:  tpl.marginMM,
       duplicateLabel: tpl.duplicateLabel,
     })
-  }, [printData, size, copies, print, tpl.marginMM, tpl.duplicateLabel])
+    })
+  }, [printData, size, copies, print, tpl.marginMM, tpl.duplicateLabel, withPrintNumber])
 
   const handleDownload = useCallback(() => {
-    if (!printData || !printRef.current) return
-    downloadPDF(printRef, `${printData.voucherNo}.pdf`, { size })
-  }, [printData, size, downloadPDF])
+    if (!printData) return
+    return withPrintNumber('pdf', (labels) => {
+      if (!printRef.current) return
+      downloadPDF(printRef, `${printData.voucherNo}.pdf`, { size, copyLabels: labels })
+    })
+  }, [printData, size, downloadPDF, withPrintNumber])
 
   const handleCloudBackup = useCallback(async () => {
-    if (!printData || !printRef.current) return
+    if (!printData) return
     setBackingUp(true)
     try {
-      const blob = await htmlToPdfBlob(printRef.current, { paperSize: size === 'a4' ? 'a4' : 'a4' })
-      await uploadDocumentToCloud(blob, `${printData.voucherNo}.pdf`)
-      toastSuccess('Backed up to cloud storage', `${printData.voucherNo}.pdf`)
+      // A PDF the app creates is a print of the invoice, so it carries (and consumes) its own print number.
+      await withPrintNumber('pdf', async () => {
+        if (!printRef.current) return
+        const blob = await htmlToPdfBlob(printRef.current, { paperSize: size === 'a4' ? 'a4' : 'a4' })
+        await uploadDocumentToCloud(blob, `${printData.voucherNo}.pdf`)
+        toastSuccess('Backed up to cloud storage', `${printData.voucherNo}.pdf`)
+      })
     } catch (e: any) {
       toastError('Cloud backup failed', e?.response?.data?.message || e.message)
     } finally {
       setBackingUp(false)
     }
-  }, [printData, size, toastSuccess, toastError])
+  }, [printData, size, toastSuccess, toastError, withPrintNumber])
 
   const handleDuplicate = useCallback(() => {
     setCopies(2)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Loader2, AlertCircle, X } from 'lucide-react'
@@ -6,7 +6,6 @@ import { PrintPreviewModal } from '@/components/print'
 import { useSale } from '@/hooks/useQuery'
 import { productsAPI } from '@/services/api'
 import useTemplateStore from '@/store/templateStore'
-import { bumpReprintCount } from '@/utils/reprintCounter'
 import { Z } from '@/styles/zIndex'
 import { saleToPrintData } from './saleToPrintData'
 
@@ -20,11 +19,8 @@ const errorText = (e: any) => e?.response?.data?.message || e?.message || 'Could
 export default function RecentSaleBillPreview({ saleId, onClose }: Props) {
   const { data: sale, isLoading, isError, error, refetch, isFetching } = useSale(saleId) as any
 
-  // "RE-PRINT[n]": counted once each time this invoice is opened here (as when reprinting from the Sales list).
-  const [reprint, setReprint] = useState<{ id: string; n?: number } | null>(null)
-  useEffect(() => {
-    if (sale?.id && reprint?.id !== sale.id) setReprint({ id: sale.id, n: bumpReprintCount(sale.invoice_no) })
-  }, [sale?.id])                                                    // eslint-disable-line react-hooks/exhaustive-deps
+  // Opening the preview does NOT count as a print: PrintPreviewModal reserves the server-side print number (and so
+  // picks ORIGINAL BILL / COPY OF ORIGINAL - n) only when the app starts printing or saving the PDF.
 
   // Units come from the product master only for layouts that print them — SalesPage does the same lookup.
   const layout = useTemplateStore(s => s.activeTemplate.layout)
@@ -35,14 +31,13 @@ export default function RecentSaleBillPreview({ saleId, onClose }: Props) {
   })
 
   const printData = useMemo(() => {
-    if (!sale || !reprint || reprint.id !== sale.id) return null
+    if (!sale) return null
     const byId = new Map((products || []).map((p: any) => [p.id, p]))
     return saleToPrintData(sale, {
-      reprintCount: reprint.n,
       unitOf: id => (id ? byId.get(id)?.unit : undefined) || undefined,
       mrpOf: id => { const p = id ? byId.get(id) : undefined; return p ? Number(p.mrp) || 0 : undefined },
     })
-  }, [sale, reprint, products])
+  }, [sale, products])
 
   // While loading / failed (the print modal handles its own Esc once it is open)
   useEffect(() => {

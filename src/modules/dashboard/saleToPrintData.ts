@@ -18,7 +18,7 @@ export interface SaleToPrintOptions {
   unitOf?: (productId?: string) => string | undefined
   /** MRP from the product master, for lines whose saved row has none. */
   mrpOf?: (productId?: string) => number | undefined
-  /** "RE-PRINT[n]" counter for this print (see utils/reprintCounter). */
+  /** Legacy: caller-supplied "RE-PRINT[n]". Normally unused — the print modal derives it from the server's print number. */
   reprintCount?: number
 }
 
@@ -34,7 +34,7 @@ export function saleToPrintData(d: any, opts: SaleToPrintOptions = {}): PrintDat
     unit: it.unit || opts.unitOf?.(it.product_id),
   }))
   return {
-    voucherNo: d.invoice_no, type: 'SALE', date: d.date_ad,
+    voucherNo: d.invoice_no, saleId: d.id, type: 'SALE', date: d.date_ad,
     paymentMode: d.payment_mode, partyName: d.party_name,
     extra: {
       // SalesPage reads these from the customer record, falling back to the sale's joined party fields — the

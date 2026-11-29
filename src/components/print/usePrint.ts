@@ -56,9 +56,11 @@ export function usePrint() {
       voucherNo?: string; type?: string
       partyName?: string; amount?: number; date?: string
       marginMM?: number; duplicateLabel?: string
+      /** One document label per physical copy (ORIGINAL BILL / COPY OF ORIGINAL - n); copy i prints copyLabels[i]. */
+      copyLabels?: string[]
     } = {}
   ) => {
-    const { size = 'a4', copies = 1, voucherNo = '', type = '', partyName, amount = 0, date = '', marginMM, duplicateLabel = 'DUPLICATE' } = opts
+    const { size = 'a4', copies = 1, voucherNo = '', type = '', partyName, amount = 0, date = '', marginMM, duplicateLabel = 'DUPLICATE', copyLabels } = opts
     const el = contentRef.current
     if (!el) { console.warn('[usePrint] contentRef is null'); return }
 
@@ -107,6 +109,9 @@ export function usePrint() {
     const copiesHTML = Array.from({ length: copies }, (_, i) => {
       const copy = clone.cloneNode(true) as HTMLElement
       if (i > 0) copy.style.pageBreakBefore = 'always'
+      // Each physical copy carries its own server-issued number (the clone already holds the first copy's label)
+      const labelText = copyLabels?.[i]
+      if (labelText) copy.querySelectorAll('[data-print-label]').forEach(n => { n.textContent = labelText })
       // Add DUPLICATE watermark for extra copies
       if (i > 0) {
         const wm = document.createElement('div')
@@ -143,7 +148,7 @@ export function usePrint() {
   const downloadPDF = useCallback((
     contentRef: React.RefObject<HTMLElement>,
     filename: string,
-    opts: { size?: PrintSize } = {}
+    opts: { size?: PrintSize; copyLabels?: string[] } = {}
   ) => {
     // PDF = trigger print dialog with save-as-PDF instructions
     // This is the most reliable cross-browser approach

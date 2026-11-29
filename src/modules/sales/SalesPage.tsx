@@ -45,7 +45,6 @@ import BatchSelect from '@/components/forms/BatchSelect'
 import QtyGate from '@/components/forms/QtyGate'
 import QuickAddPartyModal from '@/components/forms/QuickAddPartyModal'
 import CustomerSelect from '@/components/forms/CustomerSelect'
-import { bumpReprintCount } from '@/utils/reprintCounter'
 import type { PrintExtra } from '@/components/print/InvoiceTemplate'
 import { fmt, calcRowAmount, productCcPct } from '@/utils'
 import { formatDisplayDate } from '@/utils/dateSystem'
@@ -636,7 +635,7 @@ export default function SalesPage() {
         // applied discount is displayed on the printed invoice.
         const { grossSubtotal, discountAmt: printDiscount } = derivePrintDiscount(savedItems)
         setPrintData({
-          voucherNo: saved.invoice_no, type: 'SALE',
+          voucherNo: saved.invoice_no, saleId: saved.id, type: 'SALE',
           date: saved.date_ad || saved.date_bs || data.date,
           paymentMode: saved.payment_mode,
           partyName: customers.find(c => c.id === data.customer_id)?.name,
@@ -1918,9 +1917,9 @@ export default function SalesPage() {
                       unit: it.unit || unitOf(it.product_id),
                                     }))
                                     setPrintData({
-                                      voucherNo: d.invoice_no, type: 'SALE', date: d.date_ad,
+                                      voucherNo: d.invoice_no, saleId: d.id, type: 'SALE', date: d.date_ad,
                                       paymentMode: d.payment_mode, partyName: d.party_name,
-                                      extra: { ...partyExtra(d.party_id, d), issuedAt: d.created_at, reprintCount: bumpReprintCount(d.invoice_no) },
+                                      extra: { ...partyExtra(d.party_id, d), issuedAt: d.created_at },
                                       items: printItems,
                                       subtotal: grossSubtotal, discountAmt, ccAmount: Number(d.cc_amount||0),
                                       roundOff: Number(d.round_off) || 0,
@@ -2015,9 +2014,9 @@ export default function SalesPage() {
                       unit: it.unit || unitOf(it.product_id),
                           }))
                           setPrintData({
-                            voucherNo: d.invoice_no, type: 'SALE', date: d.date_ad,
+                            voucherNo: d.invoice_no, saleId: d.id, type: 'SALE', date: d.date_ad,
                             paymentMode: d.payment_mode, partyName: d.party_name,
-                                      extra: { ...partyExtra(d.party_id, d), issuedAt: d.created_at, reprintCount: bumpReprintCount(d.invoice_no) },
+                                      extra: { ...partyExtra(d.party_id, d), issuedAt: d.created_at },
                             items: printItems,
                             subtotal: grossSubtotal, discountAmt, ccAmount: Number(d.cc_amount||0),
                             roundOff: Number(d.round_off) || 0,
@@ -2068,9 +2067,9 @@ export default function SalesPage() {
                       unit: it.unit || unitOf(it.product_id),
               }))
               setTimeout(() => setPrintData({
-                voucherNo: d.invoice_no, type: 'SALE', date: d.date_ad,
+                voucherNo: d.invoice_no, saleId: d.id, type: 'SALE', date: d.date_ad,
                 paymentMode: d.payment_mode, partyName: d.party_name,
-                                      extra: { ...partyExtra(d.party_id, d), issuedAt: d.created_at, reprintCount: bumpReprintCount(d.invoice_no) },
+                                      extra: { ...partyExtra(d.party_id, d), issuedAt: d.created_at },
                 items: printItems,
                 subtotal: grossSubtotal, discountAmt, ccAmount: Number(d.cc_amount||0),
                 netTotal: Number(d.net_total), paidAmount: Number(d.paid_amount), dueAmount: Number(d.due_amount),
