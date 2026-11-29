@@ -88,6 +88,7 @@ export default function ScanButton({ context, onResult, disabled, label, icon, c
           onClick={handleClick}
           disabled={isDisabled}
           title={title}
+          aria-label={label}
           className={[
             className ?? 'inline-flex items-center gap-2.5 px-3 py-2 rounded-xl border transition-all bg-white border-slate-200',
             isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',

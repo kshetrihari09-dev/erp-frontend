@@ -349,7 +349,7 @@ const UnifiedProductInput = forwardRef<UnifiedProductInputHandle, Props>(functio
   }
 
   return (
-    <div ref={containerRef} className={`relative flex flex-wrap items-stretch gap-2 w-full ${className || ''}`}>
+    <div ref={containerRef} className={`upi-root relative flex flex-wrap items-stretch gap-2 w-full ${className || ''}`}>
       <div className="upi-search relative flex-1 min-w-[220px] flex items-center gap-2 h-9 px-3 rounded-lg border border-slate-200 bg-white focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100">
         <Search size={14} className="text-slate-400 flex-shrink-0" />
         <input

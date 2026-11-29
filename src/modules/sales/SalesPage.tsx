@@ -966,8 +966,8 @@ export default function SalesPage() {
                 className="pos-card-title pos-accordion-header"
                 onClick={() => setCustomerOpen(v => !v)}
               >
-                <User size={14} className="text-brand" />
-                Customer Information
+                <User size={14} className="text-brand pos-cust-ico" />
+                <span className="pos-cust-title">Customer Information</span>
 
                 {/* MOBILE ONLY: compact summary when collapsed */}
                 <div className="pos-customer-summary pos-mobile-only">
@@ -1137,7 +1137,7 @@ export default function SalesPage() {
               DESKTOP: InvoiceRowsTable — IDENTICAL to original
               MOBILE:  pos-table-wrap.pos-desktop-only hidden; pos-mobile-items shown
           ════════════════════════════════════════════════════════════ */}
-          <div className="pos-card pos-step1-only">
+          <div className="pos-card pos-step1-only pos-items-card">
             <div className="flex items-center justify-between mb-4 pos-invoice-header">
               <div className="pos-card-title">
                 <ShoppingCart size={14} className="text-brand" />
@@ -1658,6 +1658,9 @@ export default function SalesPage() {
               payment mode) can't usefully open until that's picked there.
               On desktop this bar is never visible (unaffected either way). */}
           <div className="pos-mobile-actionbar pos-step1-only">
+            {/* Phone only (CSS): running subtotal lives in the sticky footer. Same `subtotal`
+                as the in-flow Subtotal row, which is hidden on phones so it isn't shown twice. */}
+            <div className="pma-subtotal"><span>Subtotal</span><b>{fmt(subtotal)}</b></div>
             <div className="pma-row">
               <button type="button" className="pma-draft" onClick={saveDraft} title="Save Draft">
                 <Save size={20}/>
