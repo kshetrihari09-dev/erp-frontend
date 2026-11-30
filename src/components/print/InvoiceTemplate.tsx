@@ -57,9 +57,9 @@ export interface PrintData {
    *  Sales list uses the server's real record and this is simply absent. */
   offlinePending?: boolean
   /** Id of the saved sales invoice. Present → prints of this document are counted on the server (see PrintPreviewModal)
-   *  and labelled ORIGINAL BILL / COPY OF ORIGINAL - n. Absent (purchases, vouchers, offline-pending sales) → no label. */
+   *  and labelled ORIGINAL / COPY OF ORIGINAL - n. Absent (purchases, vouchers, offline-pending sales) → no label. */
   saleId?: string
-  /** The label to print on this document ("ORIGINAL BILL" / "COPY OF ORIGINAL - 1" …). Set by PrintPreviewModal from the
+  /** The label to print on this document ("ORIGINAL" / "COPY OF ORIGINAL - 1" …). Set by PrintPreviewModal from the
    *  server's print number — never by callers. Drawn once, by InvoiceTemplate, so every layout and paper size shows it. */
   printLabel?: string
   /** Extra document details used ONLY by the Pharma invoice layout (PharmaInvoiceTemplate). The standard
@@ -531,16 +531,15 @@ const InvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>((props,
   const label = props.data.printLabel
   if (!label) return layoutEl(ref, props.copyLabel)
 
-  // Labelled sale: the label sits above the unchanged layout. The wrapper takes the ref, so print / PDF (which clone
+  // Labelled sale: the label is a tiny right-aligned line at the top-right, above the unchanged layout. The wrapper takes the ref, so print / PDF (which clone
   // that node) include it. `data-print-label` lets usePrint give each physical copy its own number.
   // (The standard layout's tiny "ORIGINAL" corner tag would contradict a copy, so it is blanked here.)
   const isA4 = size === 'a4'
   return (
     <div ref={ref}>
       <div data-print-label style={{
-        display: 'table', margin: isA4 ? '0 auto 8px' : '0 auto 5px', padding: isA4 ? '3px 14px' : '2px 8px',
-        border: '1.5px solid #000', color: '#000', background: '#fff', fontFamily: "'Segoe UI', Arial, sans-serif",
-        fontWeight: 800, letterSpacing: '1px', textAlign: 'center', fontSize: isA4 ? '13px' : '10px', lineHeight: 1.4,
+        textAlign: 'right', margin: isA4 ? '0 0 2px' : '0 0 1px', color: '#000', fontFamily: "'Segoe UI', Arial, sans-serif",
+        fontWeight: 700, letterSpacing: '0.4px', fontSize: isA4 ? '7px' : '6px', lineHeight: 1.3, textTransform: 'uppercase',
       }}>{label}</div>
       {layoutEl(undefined, '')}
     </div>

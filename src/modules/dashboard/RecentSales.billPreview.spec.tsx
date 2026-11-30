@@ -55,7 +55,7 @@ beforeEach(() => {
   printInfo.mockImplementation(async () => ({ data: { data: { next_print_no: serverCount + 1 } } }))
   reservePrints.mockImplementation(async (_id: string, b: any) => {
     const n = b.count ?? 1; const nums = Array.from({ length: n }, (_, i) => serverCount + 1 + i); serverCount += n
-    return { data: { data: { print_numbers: nums, labels: nums.map(x => x <= 1 ? 'ORIGINAL BILL' : `COPY OF ORIGINAL - ${x - 1}`), print_count: serverCount } } }
+    return { data: { data: { print_numbers: nums, labels: nums.map(x => x <= 1 ? 'ORIGINAL' : `COPY OF ORIGINAL - ${x - 1}`), print_count: serverCount } } }
   })
  productsList.mockResolvedValue({ data: { data: [{ id: 'a', unit: 'Strip', mrp: 120 }, { id: 'b', unit: 'Box', mrp: 55 }, { id: 'c', unit: 'Pcs', mrp: 90 }] } })
   setSales(); hooks.useSales.mockImplementation(() => salesState)
@@ -176,17 +176,17 @@ describe('print system', () => {
   })
   it('opening the preview does NOT count as a print: it only shows the label the next print will carry', async () => {
     renderIt()
-    fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+    fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL'))
     fireEvent.keyDown(window, { key: 'Escape' }); await waitFor(() => expect(screen.queryByText('Paracetamol 500')).toBeNull())
-    fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+    fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL'))
     expect(reservePrints).not.toHaveBeenCalled(); expect(serverCount).toBe(0)
     expect(localStorage.getItem('erp_reprint_counts')).toBeNull()               // nothing is counted in the browser
   })
-  it('first print = ORIGINAL BILL, then COPY OF ORIGINAL - 1, - 2 … (numbers come from the server, one per print)', async () => {
-    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+  it('first print = ORIGINAL, then COPY OF ORIGINAL - 1, - 2 … (numbers come from the server, one per print)', async () => {
+    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL'))
     const printBtn = () => screen.getAllByRole('button', { name: /^print/i })[0]
     fireEvent.click(printBtn()); await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
-    expect(printSpy.mock.calls[0][1].copyLabels).toEqual(['ORIGINAL BILL'])
+    expect(printSpy.mock.calls[0][1].copyLabels).toEqual(['ORIGINAL'])
     await waitFor(() => expect(invoiceText()).toContain('COPY OF ORIGINAL - 1'))   // preview now shows the NEXT label
     fireEvent.click(printBtn()); await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(2))
     expect(printSpy.mock.calls[1][1].copyLabels).toEqual(['COPY OF ORIGINAL - 1'])
@@ -196,14 +196,14 @@ describe('print system', () => {
     expect(serverCount).toBe(3)
   })
   it('the label printed is the one the SERVER issued, even if another user printed meanwhile', async () => {
-    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL'))
     serverCount = 4                                                              // someone else printed this invoice 4 times
     fireEvent.click(screen.getAllByRole('button', { name: /^print/i })[0]); await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
     expect(printSpy.mock.calls[0][1].copyLabels).toEqual(['COPY OF ORIGINAL - 4'])
   })
   it('if the server cannot be reached nothing is printed (no unnumbered or wrongly numbered bill)', async () => {
     reservePrints.mockRejectedValueOnce(new Error('offline'))
-    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL BILL'))
+    renderIt(); fireEvent.click(rowFor('INV-0001')); await waitFor(() => expect(invoiceText()).toContain('ORIGINAL'))
     fireEvent.click(screen.getAllByRole('button', { name: /^print/i })[0])
     await waitFor(() => expect(reservePrints).toHaveBeenCalledTimes(1))
     expect(printSpy).not.toHaveBeenCalled()

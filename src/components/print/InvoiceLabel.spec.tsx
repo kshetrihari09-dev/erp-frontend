@@ -1,5 +1,5 @@
 /**
- * The ORIGINAL BILL / COPY OF ORIGINAL - n label: drawn once by InvoiceTemplate so every layout and paper size shows it,
+ * The ORIGINAL / COPY OF ORIGINAL - n label: drawn once by InvoiceTemplate so every layout and paper size shows it,
  * included in the node print / PDF clone, numbered per physical copy, and absent (markup untouched) when there is no label.
  */
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -20,8 +20,8 @@ const DATA: PrintData = {
 const labelNodes = (root: ParentNode) => [...root.querySelectorAll('[data-print-label]')]
 
 describe('printLabel()', () => {
-  test('1 → ORIGINAL BILL, then COPY OF ORIGINAL - 1, - 2, - 3 …', () => {
-    expect([1, 2, 3, 4, 12].map(printLabel)).toEqual(['ORIGINAL BILL', 'COPY OF ORIGINAL - 1', 'COPY OF ORIGINAL - 2', 'COPY OF ORIGINAL - 3', 'COPY OF ORIGINAL - 11'])
+  test('1 → ORIGINAL, then COPY OF ORIGINAL - 1, - 2, - 3 …', () => {
+    expect([1, 2, 3, 4, 12].map(printLabel)).toEqual(['ORIGINAL', 'COPY OF ORIGINAL - 1', 'COPY OF ORIGINAL - 2', 'COPY OF ORIGINAL - 3', 'COPY OF ORIGINAL - 11'])
   })
 })
 
@@ -43,8 +43,8 @@ describe('label appears in every layout and paper size', () => {
     }
   }
   test('through InvoicePaper (what the preview modal renders)', () => {
-    const { container } = render(<InvoicePaper data={{ ...DATA, printLabel: 'ORIGINAL BILL' }} size="a4" tpl={DEFAULT_TPL} />)
-    expect(container.textContent).toContain('ORIGINAL BILL')
+    const { container } = render(<InvoicePaper data={{ ...DATA, printLabel: 'ORIGINAL' }} size="a4" tpl={DEFAULT_TPL} />)
+    expect(container.textContent).toContain('ORIGINAL')
   })
 })
 
@@ -68,12 +68,12 @@ describe('usePrint numbers each physical copy', () => {
   afterEach(() => { document.getElementById('erp-print-root')?.remove(); vi.unstubAllGlobals() })
   test('copy 1 = first issued number, copy 2 = the next; the on-screen node is left alone', () => {
     const ref = createRef<HTMLDivElement>()
-    render(<InvoiceTemplate ref={ref} data={{ ...DATA, printLabel: 'ORIGINAL BILL' }} size="a4" tpl={DEFAULT_TPL} />)
+    render(<InvoiceTemplate ref={ref} data={{ ...DATA, printLabel: 'ORIGINAL' }} size="a4" tpl={DEFAULT_TPL} />)
     const { result } = renderHook(() => usePrint())
-    result.current.print(ref as any, { size: 'a4', copies: 2, voucherNo: 'INV-0007', copyLabels: ['ORIGINAL BILL', 'COPY OF ORIGINAL - 1'] })
+    result.current.print(ref as any, { size: 'a4', copies: 2, voucherNo: 'INV-0007', copyLabels: ['ORIGINAL', 'COPY OF ORIGINAL - 1'] })
     const root = document.getElementById('erp-print-root')!
-    expect(labelNodes(root).map(n => n.textContent)).toEqual(['ORIGINAL BILL', 'COPY OF ORIGINAL - 1'])
-    expect(labelNodes(ref.current!.parentElement!).map(n => n.textContent)).toEqual(['ORIGINAL BILL'])
+    expect(labelNodes(root).map(n => n.textContent)).toEqual(['ORIGINAL', 'COPY OF ORIGINAL - 1'])
+    expect(labelNodes(ref.current!.parentElement!).map(n => n.textContent)).toEqual(['ORIGINAL'])
     expect((window as any).print).toHaveBeenCalledTimes(1)
   })
 })
