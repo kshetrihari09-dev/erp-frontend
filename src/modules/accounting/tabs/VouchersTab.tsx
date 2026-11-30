@@ -112,7 +112,7 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
         </select>
         <select className="erp-input" style={{ width: 130  }} value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1) }}>
           <option value="">All Status</option>
-          {['draft','posted','cancelled','reversed'].map(s => <option key={s}>{s}</option>)}
+          {['draft','POSTED','cancelled','reversed'].map(s => <option key={s}>{s}</option>)}
         </select>
       </div>
 
@@ -157,15 +157,15 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
                               <Button variant="primary" size="sm" icon={<CheckCircle2 size={12}/>}
                                 onClick={() => postVoucher(v.id)}>Post</Button>
                             )}
-                            {((v.status === 'draft' && can('accounting.edit')) || (v.status === 'posted' && canEditPosted)) && (
+                            {((v.status === 'draft' && can('accounting.edit')) || (v.status === 'POSTED' && canEditPosted)) && (
                               <Button variant="danger" size="sm" icon={<XCircle size={12}/>}
                                 onClick={() => { setCancelReason(''); setCancelTarget(v) }}>Cancel</Button>
                             )}
-                            {v.status === 'posted' && (
+                            {v.status === 'POSTED' && (
                               <Button variant="danger" size="sm" icon={<RotateCcw size={12}/>}
                                 onClick={() => reverseVoucher(v.id)}>Reverse</Button>
                             )}
-                            {v.status === 'posted' && canEditPosted && (
+                            {v.status === 'POSTED' && canEditPosted && (
                               <Button variant="secondary" size="sm" icon={<Pencil size={12}/>}
                                 onClick={() => setPasswordTarget(v)}>Edit</Button>
                             )}
@@ -187,7 +187,7 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
         {cancelTarget && (
           <div>
             <p className="text-sm text-[var(--text-3)] mb-3">
-              {cancelTarget.status === 'posted'
+              {cancelTarget.status === 'POSTED'
                 ? <>This voucher is posted, so it is cancelled by <b>reversing</b> it: a reversing entry is posted and the original is kept and marked reversed. Nothing is deleted.</>
                 : <>This draft voucher will be marked <b>cancelled</b>. It has not been posted, so no accounting entries change.</>}
             </p>
