@@ -1,10 +1,11 @@
 import FiscalYearHint, { useFiscalYearCheck } from '@/components/forms/FiscalYearHint'
 import { useState, useCallback, useEffect } from 'react'
 import { useForm, useFieldArray } from 'react-hook-form'
-import { Plus, Trash2, CheckCircle2, RotateCcw, Printer, Pencil } from 'lucide-react'
+import { Plus, Trash2, CheckCircle2, RotateCcw, Printer, Pencil, XCircle } from 'lucide-react'
 import { accountingAPI, partiesAPI } from '@/services/api'
 import useUIStore from '@/store/uiStore'
 import useAuthStore from '@/store/authStore'
+import { usePermission } from '@/hooks/usePermission'
 import { Button, Modal, Badge, Pagination, SkeletonRows, Empty, SearchInput } from '@/components/ui'
 import VoucherEditPasswordDialog from '@/components/forms/VoucherEditPasswordDialog'
 import { fmt } from '@/utils'
@@ -27,6 +28,7 @@ interface VouchersTabProps {
 export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = {}) {
   const { success, error, dateMode } = useUIStore()
   const { user, hasRole } = useAuthStore()
+  const { can } = usePermission()   // hides Cancel from users the server would refuse (POST …/cancel needs accounting.edit); the API enforces it regardless
   // "Authorized users" for editing a posted voucher — same trust level the
   // backend requires (can_reverse_entries), owner/admin always included.
   const canEditPosted = hasRole(['owner', 'admin']) || !!user?.can_reverse_entries
@@ -46,6 +48,10 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
   // Print preview for an existing voucher row (separate from VoucherForm's
   // own printData below, which is only for a voucher just created there).
   const [printData, setPrintData] = useState<PrintData | null>(null)
+  // Cancel (DRAFT vouchers only — a posted voucher is reversed, not cancelled): the server requires a reason.
+  const [cancelTarget, setCancelTarget] = useState<Voucher | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelling,   setCancelling]   = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -72,6 +78,20 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
   async function postVoucher(id: string) {
     try { await accountingAPI.postVoucher(id); success('Voucher posted'); load() }
     catch (e: any) { error('Cannot post', e.message) }
+  }
+
+  async function cancelVoucher() {
+    if (!cancelTarget || cancelling) return
+    const reason = cancelReason.trim()
+    if (!reason) return
+    setCancelling(true)
+    try {
+      await accountingAPI.cancelVoucher(cancelTarget.id, reason)
+      success('Voucher cancelled', cancelTarget.voucher_no)
+      setCancelTarget(null); setCancelReason('')
+      load()
+    } catch (e: any) { error('Cannot cancel', e?.response?.data?.message || e.message) }
+    finally { setCancelling(false) }
   }
 
   async function reverseVoucher(id: string) {
@@ -135,6 +155,10 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
                               <Button variant="primary" size="sm" icon={<CheckCircle2 size={12}/>}
                                 onClick={() => postVoucher(v.id)}>Post</Button>
                             )}
+                            {v.status === 'draft' && can('accounting.edit') && (
+                              <Button variant="danger" size="sm" icon={<XCircle size={12}/>}
+                                onClick={() => { setCancelReason(''); setCancelTarget(v) }}>Cancel</Button>
+                            )}
                             {v.status === 'posted' && (
                               <Button variant="danger" size="sm" icon={<RotateCcw size={12}/>}
                                 onClick={() => reverseVoucher(v.id)}>Reverse</Button>
@@ -154,6 +178,26 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
         </div>
         <Pagination page={page} total={total} limit={LIMIT} onChange={setPage} />
       </div>
+
+      {/* Cancel a draft voucher — reason required (the server rejects a cancel without one) */}
+      <Modal open={!!cancelTarget} onClose={() => { if (!cancelling) setCancelTarget(null) }}
+        title={cancelTarget ? `Cancel Voucher — ${cancelTarget.voucher_no}` : ''} size="sm">
+        {cancelTarget && (
+          <div>
+            <p className="text-sm text-[var(--text-3)] mb-3">
+              This draft voucher will be marked <b>cancelled</b>. It has not been posted, so no accounting entries change.
+            </p>
+            <label className="text-xs font-bold uppercase tracking-wide text-[var(--text-4)] block mb-1" htmlFor="voucher-cancel-reason">Reason *</label>
+            <textarea id="voucher-cancel-reason" className="erp-input w-full" rows={3} autoFocus value={cancelReason}
+              onChange={e => setCancelReason(e.target.value)} placeholder="Why is this voucher being cancelled?" />
+            <div className="flex justify-end gap-2 mt-4">
+              <Button variant="secondary" onClick={() => setCancelTarget(null)} disabled={cancelling}>Keep voucher</Button>
+              <Button variant="danger" icon={<XCircle size={13}/>} onClick={cancelVoucher}
+                disabled={!cancelReason.trim() || cancelling}>{cancelling ? 'Cancelling…' : 'Cancel voucher'}</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Voucher detail modal */}
       <Modal open={!!detail} onClose={() => setDetail(null)} title={detail ? `${detail.voucher_type} — ${detail.voucher_no}` : ''} size="lg">

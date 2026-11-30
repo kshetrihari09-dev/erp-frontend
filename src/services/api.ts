@@ -608,6 +608,8 @@ export const accountingAPI = {
     http.post<ApiResponse<Voucher>>('/accounting/vouchers', data),
   postVoucher:    (id: string)      => http.post(`/accounting/vouchers/${id}/post`, {}),
   reverseVoucher: (id: string)      => http.post(`/accounting/vouchers/${id}/reverse`, {}),
+  /** Cancel a DRAFT voucher (posted vouchers are reversed, not cancelled). The server requires a reason. */
+  cancelVoucher:  (id: string, reason: string) => http.post(`/accounting/vouchers/${id}/cancel`, { reason }),
   /** Password-protected edit of an already-POSTED voucher — same id/no, journal recalculated. */
   editVoucher: (id: string, data: { reason: string; voucher_date?: string; party_id?: string | null; narration?: string; lines: VoucherLine[] }) =>
     http.put<ApiResponse<VoucherEditResult>>(`/accounting/vouchers/${id}/edit`, data),
