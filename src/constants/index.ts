@@ -53,6 +53,7 @@ export const ACCOUNT_TYPES = [
 ] as const
 
 export const VOUCHER_TYPES = [
+  { value: 'SALES',       label: 'Sale Voucher' },
   { value: 'RECEIPT',     label: 'Receipt'      },
   { value: 'PAYMENT',     label: 'Payment'      },
   { value: 'JOURNAL',     label: 'Journal'      },
