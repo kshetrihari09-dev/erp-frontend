@@ -87,7 +87,7 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
     if (!reason) return
     setCancelling(true)
     try {
-      if (cancelTarget.status === 'posted') await accountingAPI.reverseVoucher(cancelTarget.id, reason)
+      if (cancelTarget.status === 'POSTED') await accountingAPI.reverseVoucher(cancelTarget.id, reason)
       else await accountingAPI.cancelVoucher(cancelTarget.id, reason)
       success('Voucher cancelled', cancelTarget.voucher_no)
       setCancelTarget(null); setCancelReason('')
