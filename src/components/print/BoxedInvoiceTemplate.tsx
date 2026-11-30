@@ -14,6 +14,7 @@
  * Outstanding Balance comes from `PrintData.extra` and prints blank when absent.
  */
 import { forwardRef } from 'react'
+import PrintLabelLine from './PrintLabelLine'
 import { adToBS } from '@/utils/nepaliDate'
 import { amountInWords } from '@/utils/amountInWords'
 import { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
@@ -91,6 +92,7 @@ const BoxedInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = DE
 
   return (
     <div ref={ref} style={{ fontFamily: SERIF, fontSize: '12.5px', color: '#000', background: '#fff', width: '100%', lineHeight: 1.45 }}>
+      <PrintLabelLine label={data.printLabel} isA4 />
       {/* Company header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
         <div style={{ width: 90, flexShrink: 0 }}>

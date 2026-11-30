@@ -14,6 +14,7 @@
  * (division, transport, cases, C/N, due date) come from `PrintData.extra` and print blank when absent.
  */
 import { forwardRef } from 'react'
+import PrintLabelLine from './PrintLabelLine'
 import { adToBS } from '@/utils/nepaliDate'
 import { amountInWords } from '@/utils/amountInWords'
 import useAuthStore from '@/store/authStore'
@@ -81,6 +82,7 @@ const SoldToInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = D
 
   return (
     <div ref={ref} style={{ fontFamily: SANS, fontSize: '12px', color: '#111', background: '#fff', width: '100%', lineHeight: 1.4 }}>
+      <PrintLabelLine label={data.printLabel} isA4 />
       {/* Header: logo + PAN/DDA (left) · name, address lines, INVOICE (centre) */}
       <div style={{ display: 'flex', alignItems: 'flex-start' }}>
         <div style={{ width: '24%', flexShrink: 0 }}>

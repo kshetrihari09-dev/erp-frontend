@@ -39,6 +39,8 @@ describe('label appears in every layout and paper size', () => {
         // the ref (what print / PDF clone) is the node that contains the label AND the invoice
         expect(ref.current!.contains(labelNodes(container)[0])).toBe(true)
         expect(ref.current!.textContent).toContain('INV-0007')
+        // inside the invoice itself: the first line of the layout's own root (not a wrapper around it)
+        expect(ref.current!.firstElementChild).toBe(labelNodes(container)[0])
       })
     }
   }

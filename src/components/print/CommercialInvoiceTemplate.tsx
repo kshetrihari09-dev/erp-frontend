@@ -16,6 +16,7 @@
  * (balances) come from `PrintData.extra`; blank when absent.
  */
 import { forwardRef } from 'react'
+import PrintLabelLine from './PrintLabelLine'
 import { adToBS } from '@/utils/nepaliDate'
 import { amountInWords } from '@/utils/amountInWords'
 import { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
@@ -129,6 +130,7 @@ const CommercialInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl
       // One A4 sheet: the item grid stretches so totals / terms / signatures sit at the bottom.
       minHeight: `calc(297mm - ${2 * marginMM + 4}mm)`,
     }}>
+      <PrintLabelLine label={data.printLabel} isA4 style={{ margin: 0, padding: '3px 8px 0' }} />
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'flex-start', padding: '10px 14px 6px', gap: 14 }}>
         {tpl.showLogo && co?.logo_url && (

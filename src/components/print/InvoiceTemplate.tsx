@@ -10,6 +10,7 @@
  *   - NO Tailwind classes
  */
 import { forwardRef } from 'react'
+import { printLabelStyle } from './PrintLabelLine'
 import { fmt } from '@/utils'
 import { formatDisplayDate } from '@/utils/dateSystem'
 import useUIStore from '@/store/uiStore'
@@ -60,7 +61,7 @@ export interface PrintData {
    *  and labelled ORIGINAL / COPY OF ORIGINAL - n. Absent (purchases, vouchers, offline-pending sales) → no label. */
   saleId?: string
   /** The label to print on this document ("ORIGINAL" / "COPY OF ORIGINAL - 1" …). Set by PrintPreviewModal from the
-   *  server's print number — never by callers. Drawn once, by InvoiceTemplate, so every layout and paper size shows it. */
+   *  server's print number — never by callers. Drawn inside each layout (see PrintLabelLine) so every layout and paper size shows it. */
   printLabel?: string
   /** Extra document details used ONLY by the Pharma invoice layout (PharmaInvoiceTemplate). The standard
    *  layout ignores all of it, so filling these in never changes how the standard invoice prints. */
@@ -274,8 +275,10 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
 
   return (
     <div ref={ref} style={s.wrap}>
-      {/* Copy label */}
-      <div style={s.copyLabel}>{copyLabel}</div>
+      {/* Copy label — a sale's server-issued ORIGINAL / COPY OF ORIGINAL - n takes this top-right line */}
+      {data.printLabel
+        ? <div data-print-label style={printLabelStyle(isA4)}>{data.printLabel}</div>
+        : <div style={s.copyLabel}>{copyLabel}</div>}
 
       {/* ── Company header ──────────────────────────────────────────────── */}
       <div style={s.header}>
@@ -527,23 +530,9 @@ const InvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>((props,
     return <StandardInvoiceTemplate ref={r} {...props} copyLabel={copyLabel} />
   }
 
-  // No print label (every non-sales document, offline-pending sales, Settings preview): exactly the layout as before.
-  const label = props.data.printLabel
-  if (!label) return layoutEl(ref, props.copyLabel)
-
-  // Labelled sale: the label is a tiny right-aligned line at the top-right, above the unchanged layout. The wrapper takes the ref, so print / PDF (which clone
-  // that node) include it. `data-print-label` lets usePrint give each physical copy its own number.
-  // (The standard layout's tiny "ORIGINAL" corner tag would contradict a copy, so it is blanked here.)
-  const isA4 = size === 'a4'
-  return (
-    <div ref={ref}>
-      <div data-print-label style={{
-        textAlign: 'right', margin: isA4 ? '0 0 2px' : '0 0 1px', color: '#000', fontFamily: "'Segoe UI', Arial, sans-serif",
-        fontWeight: 700, letterSpacing: '0.4px', fontSize: isA4 ? '7px' : '6px', lineHeight: 1.3, textTransform: 'uppercase',
-      }}>{label}</div>
-      {layoutEl(undefined, '')}
-    </div>
-  )
+  // The label (if any) is drawn INSIDE each layout, as its first top-right line (see PrintLabelLine), so there is no wrapper:
+  // the ref is still the layout's own root, which print / PDF clone.
+  return layoutEl(ref, props.copyLabel)
 })
 
 export default InvoiceTemplate

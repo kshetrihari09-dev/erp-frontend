@@ -16,6 +16,7 @@
  * variables, no Tailwind. Reads only PrintData (+ the signed-in user as a fallback for "prepared by").
  */
 import { forwardRef } from 'react'
+import PrintLabelLine from './PrintLabelLine'
 import { adToBS } from '@/utils/nepaliDate'
 import { amountInWords } from '@/utils/amountInWords'
 import useAuthStore from '@/store/authStore'
@@ -105,6 +106,7 @@ const PharmaInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = D
 
   return (
     <div ref={ref} style={{ fontFamily: FONT, fontSize: '10px', color: '#000', background: '#fff', width: '100%', lineHeight: 1.35 }}>
+      <PrintLabelLine label={data.printLabel} isA4 />
       {/* Page x of y — single sheet */}
       <div style={{ textAlign: 'right', fontSize: '10px', marginBottom: 8 }}>Page 1 of 1</div>
 
