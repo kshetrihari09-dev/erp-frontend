@@ -1,6 +1,7 @@
 /**
- * Voucher list → Cancel. Only DRAFT vouchers can be cancelled (posted ones keep their Reverse button); the server needs a
- * reason, so the button opens a small reason dialog; nothing is sent until a reason is typed and confirmed.
+ * Voucher list → Cancel. Draft vouchers are cancelled; posted vouchers are cancelled by reversing them (the accounting way).
+ * Cancelled / reversed vouchers have nothing left to cancel. The server needs a reason, so the button opens a small reason
+ * dialog; nothing is sent until a reason is typed and confirmed.
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
@@ -13,35 +14,56 @@ vi.mock('@/services/api', async (orig) => ({
 }))
 const perm = vi.hoisted(() => ({ allowed: true }))
 vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ can: () => perm.allowed, canAny: () => perm.allowed }) }))
+import useAuthStore from '@/store/authStore'
 import VouchersTab from './VouchersTab'
 
 const row = (id: string, no: string, status: string) => ({ id, voucher_no: no, voucher_type: 'JOURNAL', voucher_date: '2026-06-01', party_name: null, narration: `n-${no}`, total_amount: 500, status })
-const LIST = [row('v1', 'JV-0001', 'draft'), row('v2', 'JV-0002', 'posted'), row('v3', 'JV-0003', 'cancelled')]
+const LIST = [row('v1', 'JV-0001', 'draft'), row('v2', 'JV-0002', 'posted'), row('v3', 'JV-0003', 'cancelled'), row('v4', 'JV-0004', 'reversed')]
 const rowOf = (no: string) => screen.getByText(no).closest('tr') as HTMLElement
 const cancelBtn = (tr: HTMLElement) => within(tr).queryByRole('button', { name: /^cancel$/i })
 
 beforeEach(() => {
   perm.allowed = true
+  useAuthStore.setState({ user: { id: 'u', role: 'owner', can_reverse_entries: true } as any })
   Object.values(api).forEach(m => m.mockReset())
-  api.vouchers.mockResolvedValue({ data: { data: LIST, pagination: { total: 3 } } })
+  api.vouchers.mockResolvedValue({ data: { data: LIST, pagination: { total: 4 } } })
   api.voucher.mockResolvedValue({ data: { data: { ...LIST[0], lines: [] } } })
   api.cancelVoucher.mockResolvedValue({ data: { success: true } })
 })
 const open = async () => { render(<VouchersTab />); await screen.findByText('JV-0001') }
 
 describe('Cancel button on the voucher list', () => {
-  test('shown for a draft voucher only (posted → Reverse, cancelled → nothing)', async () => {
+  test('shown for draft and posted vouchers; cancelled and reversed ones have nothing left to cancel', async () => {
     await open()
     expect(cancelBtn(rowOf('JV-0001'))).toBeTruthy()
-    expect(cancelBtn(rowOf('JV-0002'))).toBeNull()
-    expect(within(rowOf('JV-0002')).getByRole('button', { name: /reverse/i })).toBeTruthy()
+    expect(cancelBtn(rowOf('JV-0002'))).toBeTruthy()
     expect(cancelBtn(rowOf('JV-0003'))).toBeNull()
+    expect(cancelBtn(rowOf('JV-0004'))).toBeNull()
+  })
+
+  test('a posted voucher is cancelled by REVERSING it, with the reason — never by the draft-cancel call', async () => {
+    api.reverseVoucher.mockResolvedValue({ data: { success: true } })
+    await open(); fireEvent.click(cancelBtn(rowOf('JV-0002'))!)
+    expect(await screen.findByText(/Cancel Voucher — JV-0002/)).toBeTruthy()
+    expect(screen.getByText(/cancelled by/i).textContent).toMatch(/reversing/i)
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'Wrong party' } })
+    fireEvent.click(screen.getByRole('button', { name: /cancel voucher$/i }))
+    await waitFor(() => expect(api.reverseVoucher).toHaveBeenCalledWith('v2', 'Wrong party'))
+    expect(api.cancelVoucher).not.toHaveBeenCalled()
+    await waitFor(() => expect(api.vouchers).toHaveBeenCalledTimes(2))
+  })
+
+  test('posted-voucher Cancel is hidden from users who may not reverse entries', async () => {
+    useAuthStore.setState({ user: { id: 'u', role: 'cashier', can_reverse_entries: false } as any })
+    await open()
+    expect(cancelBtn(rowOf('JV-0002'))).toBeNull()
+    expect(cancelBtn(rowOf('JV-0001'))).toBeTruthy()      // draft Cancel follows accounting.edit, unchanged
   })
 
   test('hidden for users without accounting.edit (the server would refuse them anyway); Post / Reverse are unaffected', async () => {
     perm.allowed = false
     await open()
-    expect(cancelBtn(rowOf('JV-0001'))).toBeNull()
+    expect(cancelBtn(rowOf('JV-0001'))).toBeNull()          // (a draft's Cancel needs accounting.edit)
     expect(within(rowOf('JV-0001')).getByRole('button', { name: /^post$/i })).toBeTruthy()
     expect(within(rowOf('JV-0002')).getByRole('button', { name: /reverse/i })).toBeTruthy()
   })

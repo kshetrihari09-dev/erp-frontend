@@ -48,7 +48,8 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
   // Print preview for an existing voucher row (separate from VoucherForm's
   // own printData below, which is only for a voucher just created there).
   const [printData, setPrintData] = useState<PrintData | null>(null)
-  // Cancel (DRAFT vouchers only — a posted voucher is reversed, not cancelled): the server requires a reason.
+  // Cancel: a DRAFT voucher is marked cancelled; a POSTED one is cancelled the accounting way — reversed (a reversing
+  // entry, nothing deleted). Both need a reason. Cancelled / reversed vouchers have nothing left to cancel.
   const [cancelTarget, setCancelTarget] = useState<Voucher | null>(null)
   const [cancelReason, setCancelReason] = useState('')
   const [cancelling,   setCancelling]   = useState(false)
@@ -86,7 +87,8 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
     if (!reason) return
     setCancelling(true)
     try {
-      await accountingAPI.cancelVoucher(cancelTarget.id, reason)
+      if (cancelTarget.status === 'posted') await accountingAPI.reverseVoucher(cancelTarget.id, reason)
+      else await accountingAPI.cancelVoucher(cancelTarget.id, reason)
       success('Voucher cancelled', cancelTarget.voucher_no)
       setCancelTarget(null); setCancelReason('')
       load()
@@ -155,7 +157,7 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
                               <Button variant="primary" size="sm" icon={<CheckCircle2 size={12}/>}
                                 onClick={() => postVoucher(v.id)}>Post</Button>
                             )}
-                            {v.status === 'draft' && can('accounting.edit') && (
+                            {((v.status === 'draft' && can('accounting.edit')) || (v.status === 'posted' && canEditPosted)) && (
                               <Button variant="danger" size="sm" icon={<XCircle size={12}/>}
                                 onClick={() => { setCancelReason(''); setCancelTarget(v) }}>Cancel</Button>
                             )}
@@ -185,7 +187,9 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
         {cancelTarget && (
           <div>
             <p className="text-sm text-[var(--text-3)] mb-3">
-              This draft voucher will be marked <b>cancelled</b>. It has not been posted, so no accounting entries change.
+              {cancelTarget.status === 'posted'
+                ? <>This voucher is posted, so it is cancelled by <b>reversing</b> it: a reversing entry is posted and the original is kept and marked reversed. Nothing is deleted.</>
+                : <>This draft voucher will be marked <b>cancelled</b>. It has not been posted, so no accounting entries change.</>}
             </p>
             <label className="text-xs font-bold uppercase tracking-wide text-[var(--text-4)] block mb-1" htmlFor="voucher-cancel-reason">Reason *</label>
             <textarea id="voucher-cancel-reason" className="erp-input w-full" rows={3} autoFocus value={cancelReason}
