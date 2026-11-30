@@ -112,7 +112,7 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
         </select>
         <select className="erp-input" style={{ width: 130  }} value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1) }}>
           <option value="">All Status</option>
-          {['draft','POSTED','cancelled','reversed'].map(s => <option key={s}>{s}</option>)}
+          {['draft','POSTED','CANCELLED','REVERSED'].map(s => <option key={s}>{s}</option>)}
         </select>
       </div>
 
