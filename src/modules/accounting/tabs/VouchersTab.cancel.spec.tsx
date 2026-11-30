@@ -18,9 +18,10 @@ import useAuthStore from '@/store/authStore'
 import VouchersTab from './VouchersTab'
 
 const row = (id: string, no: string, status: string) => ({ id, voucher_no: no, voucher_type: 'JOURNAL', voucher_date: '2026-06-01', party_name: null, narration: `n-${no}`, total_amount: 500, status })
-const LIST = [row('v1', 'JV-0001', 'draft'), row('v2', 'JV-0002', 'posted'), row('v3', 'JV-0003', 'cancelled'), row('v4', 'JV-0004', 'reversed')]
+const LIST = [row('v1', 'JV-0001', 'DRAFT'), row('v2', 'JV-0002', 'POSTED'), row('v3', 'JV-0003', 'CANCELLED'), row('v4', 'JV-0004', 'REVERSED')]   // the server sends capitals
 const rowOf = (no: string) => screen.getByText(no).closest('tr') as HTMLElement
 const cancelBtn = (tr: HTMLElement) => within(tr).queryByRole('button', { name: /^cancel$/i })
+const reverseBtn = (tr: HTMLElement) => within(tr).queryByRole('button', { name: /^reverse$/i })
 
 beforeEach(() => {
   perm.allowed = true
@@ -39,6 +40,31 @@ describe('Cancel button on the voucher list', () => {
     expect(cancelBtn(rowOf('JV-0002'))).toBeTruthy()
     expect(cancelBtn(rowOf('JV-0003'))).toBeNull()
     expect(cancelBtn(rowOf('JV-0004'))).toBeNull()
+  })
+
+  test('Reverse is shown on a posted voucher (and only there), next to Cancel', async () => {
+    await open()
+    expect(reverseBtn(rowOf('JV-0002'))).toBeTruthy()
+    for (const no of ['JV-0001', 'JV-0003', 'JV-0004']) expect(reverseBtn(rowOf(no))).toBeNull()
+  })
+
+  test('Reverse asks for the reason the server requires, then reverses that voucher', async () => {
+    api.reverseVoucher.mockResolvedValue({ data: { success: true } })
+    await open(); fireEvent.click(reverseBtn(rowOf('JV-0002'))!)
+    expect(await screen.findByText(/Reverse Voucher — JV-0002/)).toBeTruthy()
+    expect(api.reverseVoucher).not.toHaveBeenCalled()
+    const confirm = screen.getByRole('button', { name: /reverse voucher$/i }) as HTMLButtonElement
+    expect(confirm.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'Posted to wrong account' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(api.reverseVoucher).toHaveBeenCalledWith('v2', 'Posted to wrong account'))
+    expect(api.cancelVoucher).not.toHaveBeenCalled()
+  })
+
+  test('the status filter asks the server for the capitalised status it stores', async () => {
+    await open()
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'posted' } })
+    await waitFor(() => expect(api.vouchers.mock.calls.at(-1)![0]).toMatchObject({ status: 'POSTED' }))
   })
 
   test('a posted voucher is cancelled by REVERSING it, with the reason — never by the draft-cancel call', async () => {
