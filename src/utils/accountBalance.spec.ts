@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatAccountBalance, trialBalanceRangeFor, periodsOfFiscalYear, num } from './accountBalance'
+import { formatAccountBalance, trialBalanceRangeFor, periodsOfFiscalYear, num, resolveLedgerWindow } from './accountBalance'
 
 describe('formatAccountBalance', () => {
   it('debit balance shows the amount with Dr', () => {
@@ -43,4 +43,23 @@ describe('periodsOfFiscalYear / num', () => {
   it('filters to the fiscal year', () => { expect(periodsOfFiscalYear(ps, 'y1').map(p => p.id)).toEqual(['a']) })
   it('no year → all', () => { expect(periodsOfFiscalYear(ps, null)).toHaveLength(3); expect(periodsOfFiscalYear(undefined, 'y1')).toEqual([]) })
   it('num coerces strings and garbage', () => { expect([num('40000.00'), num(null), num('x'), num(undefined)]).toEqual([40000, 0, 0, 0]) })
+})
+
+describe('resolveLedgerWindow (the Trial Balance window the ledger popup asks for)', () => {
+  const periods = [{ id: 'p1', start_date: '2026-07-16', end_date: '2026-10-15' }]
+  it('no period → the dates as given', () => {
+    expect(resolveLedgerWindow({ date_from: '2026-07-16', as_of_date: '2027-07-15' }, periods)).toEqual({ from: '2026-07-16', to: '2027-07-15' })
+  })
+  it('no date_from → open-ended start (everything up to the as-of date is period movement)', () => {
+    expect(resolveLedgerWindow({ as_of_date: '2026-12-31' }, periods)).toEqual({ from: undefined, to: '2026-12-31' })
+  })
+  it('a period narrows the window: later start, earlier end', () => {
+    expect(resolveLedgerWindow({ date_from: '2026-07-01', as_of_date: '2027-07-15', period_id: 'p1' }, periods)).toEqual({ from: '2026-07-16', to: '2026-10-15' })
+    expect(resolveLedgerWindow({ date_from: '2026-08-01', as_of_date: '2026-09-01', period_id: 'p1' }, periods)).toEqual({ from: '2026-08-01', to: '2026-09-01' })
+  })
+  it('a period with no date_from supplies the start; unknown period id changes nothing; timestamps are cut to the day', () => {
+    expect(resolveLedgerWindow({ as_of_date: '2027-01-01', period_id: 'p1' }, periods).from).toBe('2026-07-16')
+    expect(resolveLedgerWindow({ date_from: '2026-08-01', as_of_date: '2026-09-01', period_id: 'nope' }, periods)).toEqual({ from: '2026-08-01', to: '2026-09-01' })
+    expect(resolveLedgerWindow({ date_from: '2026-08-01T00:00:00Z', as_of_date: '2026-09-01T10:00:00Z' }, undefined)).toEqual({ from: '2026-08-01', to: '2026-09-01' })
+  })
 })

@@ -9,7 +9,8 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useTrialBalance, usePeriods } from '@/hooks/useQuery'
 import { useSelectedFiscalYear } from '@/hooks/useSelectedFiscalYear'
 import { buildTrialBalancePrintHtml, printHtmlDocument, escapeHtml } from '@/utils/trialBalancePrint'
-import { trialBalanceRangeFor, periodsOfFiscalYear, num } from '@/utils/accountBalance'
+import { trialBalanceRangeFor, periodsOfFiscalYear, num, resolveLedgerWindow } from '@/utils/accountBalance'
+import TrialBalanceLedgerModal from './TrialBalanceLedgerModal'
 import { fmt, downloadCSV, fmtDate } from '@/utils'
 import useAuthStore from '@/store/authStore'
 import useUIStore from '@/store/uiStore'
@@ -184,7 +185,7 @@ function GroupHeaderRow({ type, rows, expanded, onToggle, density, tk }: {
 }
 
 // ── Account Row ───────────────────────────────────────────────────────────────
-const AccountRow = memo(({ row: r, i, density, tk }: { row: TrialBalanceRow; i: number; density: Density; tk: ReturnType<typeof useTokens> }) => {
+const AccountRow = memo(({ row: r, i, density, tk, onOpen }: { row: TrialBalanceRow; i: number; density: Density; tk: ReturnType<typeof useTokens>; onOpen?: (r: TrialBalanceRow) => void }) => {
   const t = tk.typeColors[r.account_type?.toLowerCase?.()] ?? tk.typeColors.other
   const abnormalDr = ['liability','equity','income'].includes(r.account_type?.toLowerCase?.()) && r.closing_debit > 0.01
   const abnormalCr = ['asset','expense'].includes(r.account_type?.toLowerCase?.())            && r.closing_credit > 0.01
@@ -195,7 +196,12 @@ const AccountRow = memo(({ row: r, i, density, tk }: { row: TrialBalanceRow; i: 
 
   return (
     <tr
-      style={{ borderBottom: `1px solid ${tk.innerBorder}`, background: baseBg, transition: 'background 0.1s' }}
+      style={{ borderBottom: `1px solid ${tk.innerBorder}`, background: baseBg, transition: 'background 0.1s', cursor: onOpen ? 'pointer' : undefined }}
+      // Click (or Enter / Space) opens this account's full ledger for the report's own date range
+      onClick={onOpen ? () => onOpen(r) : undefined}
+      onKeyDown={onOpen ? (e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onOpen(r) } }) : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      title={onOpen ? 'View ledger' : undefined}
       onMouseEnter={e => { (e.currentTarget as HTMLTableRowElement).style.background = hoverBg }}
       onMouseLeave={e => { (e.currentTarget as HTMLTableRowElement).style.background = baseBg }}
     >
@@ -291,6 +297,15 @@ export default function TrialBalTab() {
     query ? { date_from: query.date_from || undefined, as_of_date: query.as_of_date, period_id: query.period_id || undefined } : undefined
   )
   const data = (rows as TrialBalanceRow[]) || []
+
+  // Row click → that account's full ledger for the SAME window the report was generated with.
+  const [ledgerRow, setLedgerRow] = useState<TrialBalanceRow | null>(null)
+  const [ledgerWin, setLedgerWin] = useState<{ from: string | undefined; to: string } | null>(null)
+  const openLedger = useCallback((r: TrialBalanceRow) => {
+    if (!query) return
+    setLedgerWin(resolveLedgerWindow(query, periods))
+    setLedgerRow(r)
+  }, [query, periods])
 
   // Σ in whole cents (and tolerant of NUMERIC strings from older servers) so a long column cannot drift or concatenate.
   const totalDr = useMemo(() => data.reduce((s, r) => s + Math.round(num(r.closing_debit)  * 100), 0) / 100, [data])
@@ -587,13 +602,13 @@ export default function TrialBalTab() {
                           <GroupHeaderRow key={`hdr-${type}`} type={type} rows={typeRows} expanded={effectiveExpanded[type]} onToggle={() => toggleGroup(type)} density={density} tk={tk} />
                           <AnimatePresence>
                             {effectiveExpanded[type] && typeRows.map((r, i) => (
-                              <AccountRow key={r.account_id} row={r} i={i} density={density} tk={tk} />
+                              <AccountRow key={r.account_id} row={r} i={i} density={density} tk={tk} onOpen={openLedger} />
                             ))}
                           </AnimatePresence>
                         </>
                       ))
                     ) : (
-                      filtered.map((r, i) => <AccountRow key={r.account_id} row={r} i={i} density={density} tk={tk} />)
+                      filtered.map((r, i) => <AccountRow key={r.account_id} row={r} i={i} density={density} tk={tk} onOpen={openLedger} />)
                     )}
                   </tbody>
                   {hasData && !isLoading && (
@@ -623,6 +638,10 @@ export default function TrialBalTab() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {ledgerRow && ledgerWin && (
+        <TrialBalanceLedgerModal account={ledgerRow} from={ledgerWin.from} to={ledgerWin.to} onClose={() => setLedgerRow(null)} />
+      )}
     </div>
   )
 }

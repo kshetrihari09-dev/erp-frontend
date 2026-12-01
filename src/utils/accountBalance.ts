@@ -40,5 +40,25 @@ export function periodsOfFiscalYear<P extends { fiscal_year_id: string | null }>
   return fyId ? list.filter(p => p.fiscal_year_id === fyId) : list
 }
 
+/**
+ * The date window a Trial Balance covers, as the ledger popup must ask for it: the later of date_from and the chosen period's
+ * start, the earlier of as_of_date and the period's end — the same rule the server applies (ReportingEngine.resolveReportWindow).
+ * (The selected fiscal year's clamp is applied by the server to the ledger request exactly as it is to the Trial Balance's.)
+ */
+export function resolveLedgerWindow(
+  q: { date_from?: string | null; as_of_date: string; period_id?: string | null },
+  periods: { id: string; start_date: string; end_date: string }[] | undefined,
+): { from: string | undefined; to: string } {
+  const day = (v: string) => String(v).slice(0, 10)
+  let from = q.date_from ? day(q.date_from) : undefined
+  let to = day(q.as_of_date)
+  const p = q.period_id ? (periods ?? []).find(x => x.id === q.period_id) : undefined
+  if (p) {
+    if (!from || day(p.start_date) > from) from = day(p.start_date)
+    if (day(p.end_date) < to) to = day(p.end_date)
+  }
+  return { from, to }
+}
+
 /** Coerce a possibly-string NUMERIC to a finite number (older servers sent "40000.00"). */
 export const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
