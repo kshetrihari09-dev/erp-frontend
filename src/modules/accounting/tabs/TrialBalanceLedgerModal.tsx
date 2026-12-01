@@ -7,13 +7,17 @@
  * pages and reports whole-window totals, so paging never changes a figure — the closing balance shown here is the account's
  * Trial Balance balance.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Printer } from 'lucide-react'
 import { Modal, Button } from '@/components/ui'
 import { accountingAPI } from '@/services/api'
 import { fmt } from '@/utils'
 import { formatDisplayDate } from '@/utils/dateSystem'
 import { formatAccountBalance } from '@/utils/accountBalance'
+import { printHtmlDocument } from '@/utils/trialBalancePrint'
+import { buildAccountLedgerPrintHtml, fetchAllLedgerPages } from '@/utils/accountLedgerPrint'
 import useUIStore from '@/store/uiStore'
+import useAuthStore from '@/store/authStore'
 import type { AccountLedgerResponse, TrialBalanceRow } from '@/types'
 
 const PAGE_SIZE = 100
@@ -29,13 +33,19 @@ const num: React.CSSProperties = { ...td, textAlign: 'right', fontFamily: 'var(-
 /** Signed (Dr − Cr) balance → "40,000 Dr" / "5,000 Cr" / "0". */
 const bal = (n: number | string | null | undefined) => formatAccountBalance({ net_balance: n ?? 0 }).text
 
-export default function TrialBalanceLedgerModal({ account, from, to, onClose }: {
+export default function TrialBalanceLedgerModal({ account, from, to, fiscalYearLabel, onClose }: {
   account: Pick<TrialBalanceRow, 'account_id' | 'account_code' | 'name'> | null
   from: string | undefined
   to: string
+  /** e.g. "FY 2026/27" — printed in the report header. */
+  fiscalYearLabel?: string
   onClose: () => void
 }) {
   const { dateMode } = useUIStore()
+  const { user, company } = useAuthStore()
+  const [printing, setPrinting] = useState(false)
+  const [printMsg, setPrintMsg] = useState('')
+  const printToken = useRef(0)   // bumped on account / window change and unmount → abandons an in-flight print preparation
   const [page, setPage] = useState(1)
   const [data, setData] = useState<AccountLedgerResponse | null>(null)
   const [loading, setLoading] = useState(false)
@@ -43,7 +53,39 @@ export default function TrialBalanceLedgerModal({ account, from, to, onClose }: 
   const [attempt, setAttempt] = useState(0)
 
   const accountId = account?.account_id
-  useEffect(() => { setPage(1); setData(null); setError('') }, [accountId, from, to])
+  useEffect(() => { setPage(1); setData(null); setError(''); setPrintMsg(''); setPrinting(false); printToken.current++ }, [accountId, from, to])
+  useEffect(() => () => { printToken.current++ }, [])
+
+  /**
+   * Print the account's COMPLETE ledger (every page of the existing ledger API, not just the visible one) as its own A4
+   * document — the Trial Balance page behind the popup is never part of it. The popup's own paging state is untouched.
+   */
+  async function handlePrint() {
+    if (!account || printing) return
+    const token = ++printToken.current
+    const stale = () => printToken.current !== token
+    setPrinting(true); setPrintMsg('')
+    try {
+      const ledger = await fetchAllLedgerPages(
+        async (p, limit) => {
+          const r = await accountingAPI.ledger(account.account_id, { ...(from ? { date_from: from } : {}), date_to: to, page: p, limit })
+          return ((r.data as any)?.data ?? r.data) as AccountLedgerResponse
+        },
+        { isCancelled: stale, onProgress: (n, t) => { if (!stale()) setPrintMsg(`Preparing ledger… ${n} of ${t} entries`) } },
+      )
+      if (stale()) return
+      const html = buildAccountLedgerPrintHtml({
+        ledger, account, company, fiscalYear: fiscalYearLabel, from, to,
+        formatDate: d => formatDisplayDate(d ? String(d).slice(0, 10) : null, dateMode), printedBy: user?.name,
+      })
+      await printHtmlDocument(html)
+      if (!stale()) setPrintMsg('')
+    } catch (e: any) {
+      if (!stale() && e?.message !== 'Cancelled') setPrintMsg(`Could not print the ledger: ${e?.response?.data?.message || e?.message || 'unknown error'}`)
+    } finally {
+      if (!stale()) setPrinting(false)
+    }
+  }
 
   useEffect(() => {
     if (!accountId) return
@@ -65,9 +107,20 @@ export default function TrialBalanceLedgerModal({ account, from, to, onClose }: 
   return (
     <Modal open={!!account} onClose={onClose} size="2xl"
       title={account ? `Ledger — ${account.account_code} · ${account.name}` : ''}
+      headerActions={account && (
+        <Button variant="secondary" size="sm" data-testid="tb-ledger-print" onClick={handlePrint} disabled={printing || !data || !!error}
+          title="Print this account's complete ledger">
+          <Printer size={13} /> {printing ? 'Preparing…' : 'Print'}
+        </Button>
+      )}
       footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
       {account && (
         <div data-testid="tb-ledger">
+          {printMsg && (
+            <div role="status" data-testid="tb-ledger-print-status" style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--border)', background: 'var(--surface-2)', color: printing ? 'var(--text-2)' : '#f87171' }}>
+              {printMsg}
+            </div>
+          )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
             {[
               ['Period', `${from ? date(from) : 'Beginning'} → ${date(to)}`],

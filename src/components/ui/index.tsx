@@ -265,6 +265,8 @@ interface ModalProps {
   children:  ReactNode
   size?:     'sm' | 'md' | 'lg' | 'xl' | '2xl'
   footer?:   ReactNode
+  /** Optional controls rendered in the header, just before the close button (e.g. a Print button). */
+  headerActions?: ReactNode
   /** Extra classes merged onto the modal panel — for opt-in layout variants only. */
   panelClassName?: string
   /** Extra classes merged onto the scrollable body — for opt-in layout variants only. */
@@ -286,7 +288,7 @@ const modalSizes = {
 }
 
 export function Modal({
-  open, onClose, title, children, size = 'md', footer,
+  open, onClose, title, children, size = 'md', footer, headerActions,
   panelClassName, bodyClassName, fullScreenOnMobile = false,
 }: ModalProps) {
   // Esc closes — also suspends page-level shortcuts underneath while open
@@ -336,12 +338,15 @@ export function Modal({
         {/* Header */}
         <div className="modal-header flex items-center justify-between px-6 py-4 border-b border-[var(--border)]">
           <h2 className="font-bold text-[15px] text-[var(--text)]">{title}</h2>
+          <div className="flex items-center gap-2">
+          {headerActions}
           <button
             onClick={onClose}
             className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-4)] hover:text-[var(--text)] hover:bg-[var(--surface-3)] transition-colors text-[16px] leading-none"
           >
             ✕
           </button>
+          </div>
         </div>
         {/* Body — the only part that scrolls; header/footer stay put */}
         <div className={cn('p-6 overflow-y-auto flex-1 min-h-0', bodyClassName)}>{children}</div>

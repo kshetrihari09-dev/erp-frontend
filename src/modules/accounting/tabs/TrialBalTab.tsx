@@ -640,7 +640,7 @@ export default function TrialBalTab() {
       </AnimatePresence>
 
       {ledgerRow && ledgerWin && (
-        <TrialBalanceLedgerModal account={ledgerRow} from={ledgerWin.from} to={ledgerWin.to} onClose={() => setLedgerRow(null)} />
+        <TrialBalanceLedgerModal account={ledgerRow} from={ledgerWin.from} to={ledgerWin.to} fiscalYearLabel={fy ? `FY ${fy.name.replace(/^FY\s*/i, '')}` : undefined} onClose={() => setLedgerRow(null)} />
       )}
     </div>
   )

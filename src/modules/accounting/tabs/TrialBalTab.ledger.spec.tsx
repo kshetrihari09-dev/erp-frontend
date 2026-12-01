@@ -6,7 +6,8 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 
-const m = vi.hoisted(() => ({ ledger: vi.fn(), tbRows: [] as any[] }))
+const m = vi.hoisted(() => ({ ledger: vi.fn(), tbRows: [] as any[], print: vi.fn() }))
+vi.mock('@/utils/trialBalancePrint', async (orig) => ({ ...(await orig<any>()), printHtmlDocument: m.print }))
 vi.mock('@/services/api', async (orig) => ({ ...(await orig<any>()), accountingAPI: { ledger: m.ledger } }))
 vi.mock('@/hooks/useSelectedFiscalYear', () => ({
   useSelectedFiscalYear: () => ({ selected: { name: 'FY 2026/27', start_date_ad: '2026-07-16', end_date_ad: '2027-07-15' }, selectedId: 'fy2', isLoading: false }),
@@ -110,5 +111,39 @@ describe('Trial Balance row → ledger popup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByText('SI-2026-00001')
     expect(m.ledger).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Trial Balance ledger popup → Print', () => {
+  test('Print fetches EVERY page (not just the visible one), prints one document, and leaves the popup usable', async () => {
+    const mk = (page: number, limit: number) => {
+      const all = Array.from({ length: 230 }, (_, i) => ({ entry_date: '2026-08-01', voucher_no: `J-${i + 1}`, debit: 10, credit: 0, description: `d${i}`, running_balance: (i + 1) * 10 }))
+      return { data: { data: { account: {}, opening_balance: 0, closing_balance: 2300, total_debit: 2300, total_credit: 0, rows: all.slice((page - 1) * limit, page * limit), total: 230, page, limit } } }
+    }
+    m.ledger.mockReset(); m.ledger.mockImplementation(async (_id: string, p: any) => mk(p.page, p.limit))
+    m.print.mockReset(); m.print.mockResolvedValue(undefined); const ps = m.print
+    render(<TrialBalTab />)
+    fireEvent.click(rowOf('Sales Revenue'))
+    await screen.findByText('J-1')
+    const btn = screen.getByTestId('tb-ledger-print') as HTMLButtonElement
+    expect(btn.disabled).toBe(false)
+    fireEvent.click(btn)
+    await waitFor(() => expect(ps).toHaveBeenCalledTimes(1))
+    const html = m.print.mock.calls[0][0] as string
+    expect(html).toContain('J-1<'); expect(html).toContain('J-230<'); expect((html.match(/<td class="mono">J-/g) || []).length).toBe(230)
+    expect(html).toContain('ACCOUNT LEDGER')
+    await waitFor(() => expect((screen.getByTestId('tb-ledger-print') as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.getByTestId('tb-ledger')).toBeTruthy()
+  })
+  test('a failing page shows an error, prints nothing and re-enables the button', async () => {
+    m.print.mockReset(); m.print.mockResolvedValue(undefined); const ps = m.print
+    render(<TrialBalTab />)
+    fireEvent.click(rowOf('Sales Revenue'))
+    await screen.findByText('SI-2026-00001')
+    m.ledger.mockRejectedValue(new Error('network down'))
+    fireEvent.click(screen.getByTestId('tb-ledger-print'))
+    await screen.findByText(/Could not print the ledger: network down/)
+    expect(ps).not.toHaveBeenCalled()
+    expect((screen.getByTestId('tb-ledger-print') as HTMLButtonElement).disabled).toBe(false)
   })
 })
