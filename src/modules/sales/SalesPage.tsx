@@ -19,6 +19,7 @@ import UnifiedProductInput, { type UnifiedProductInputHandle } from '@/component
 import ProductNotFoundDialog from '@/components/scanner/ProductNotFoundDialog'
 import { playSuccessBeep, playErrorBeep } from '@/utils/beep'
 import { useForm } from 'react-hook-form'
+import { useNavigate } from 'react-router-dom'
 import {
   Printer, FilePlus, List, FileText, ShoppingCart,
   CalendarDays, CreditCard, User, MapPin, Hash, Home,
@@ -58,7 +59,7 @@ import {
 import { PrintPreviewModal } from '@/components/print'
 import type { PrintData } from '@/components/print'
 import AutoCloudBackup from '@/components/cloudStorage/AutoCloudBackup'
-import { PAYMENT_MODES } from '@/constants'
+import { PAYMENT_MODES, PATHS } from '@/constants'
 import type { Product, Party, Sale } from '@/types'
 import PostingStatusBadge from '@/components/PostingStatusBadge'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
@@ -199,6 +200,14 @@ export default function SalesPage() {
   const [mobileStep, setMobileStep] = useState<1 | 2>(1)
 
   const [confirmCancel, setConfirmCancel] = useState<string | null>(null)
+  // Cancel-invoice dialog: the invoice is cancelled by an automatic Sales Return, so the dialog collects a reason, stays open
+  // until the server has COMMITTED, and then shows the generated Sales Return number (never a success before that).
+  const navigate = useNavigate()
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelBusy, setCancelBusy] = useState(false)
+  const [cancelErr, setCancelErr] = useState('')
+  const [cancelTxn, setCancelTxn] = useState('')
+  const [cancelResult, setCancelResult] = useState<null | { invoice_no: string; status: string; sales_return_no: string; net_credit: number; replay?: boolean }>(null)
   const { can } = usePermission()   // hides controls the user may not use; the API enforces the same permissions
   // Sale currently open in the "Update Party" modal — null means closed.
   const [updatePartySale, setUpdatePartySale] = useState<Sale | null>(null)
@@ -778,9 +787,27 @@ export default function SalesPage() {
     }
   }
 
-  async function cancelSale(id: string) {
-    try { await salesAPI.cancel(id); success('Sale cancelled'); loadList() }
-    catch (e: any) { error('Cannot cancel', friendlyProtectionError(e)) }
+  function openCancel(id: string) {
+    setCancelReason(''); setCancelErr(''); setCancelResult(null); setCancelBusy(false)
+    setCancelTxn(crypto.randomUUID())          // one key per dialog: a retry / double click can never create a second return
+    setConfirmCancel(id)
+  }
+  function closeCancel() { if (!cancelBusy) setConfirmCancel(null) }
+  async function cancelSale() {
+    const id = confirmCancel
+    if (!id || cancelBusy) return
+    if (cancelReason.trim().length < 3) { setCancelErr('Enter a cancellation reason (at least 3 characters).'); return }
+    setCancelBusy(true); setCancelErr('')
+    try {
+      const r = await salesAPI.cancel(id, { reason: cancelReason.trim(), client_txn_id: cancelTxn })
+      setCancelResult((r.data as any)?.data)        // shown only after the backend transaction has committed
+      loadList()
+      if (detailId === id) salesAPI.get(id).then(x => setDetail(x.data.data)).catch(() => {})
+    } catch (e: any) {
+      if (e?.cancelled) return                      // step-up confirmation dismissed — nothing happened
+      const d = e?.response?.data
+      setCancelErr(d?.code === 'ALREADY_CANCELLED' ? friendlyProtectionError(e) : `Invoice was NOT cancelled. ${friendlyProtectionError(e)}`)
+    } finally { setCancelBusy(false) }
   }
 
   // "Next (F12)" — validates the invoice itself (same checks onSubmit used
@@ -1928,13 +1955,16 @@ export default function SalesPage() {
                                   } catch (e: any) { error('Print failed', e.message) }
                                 }}
                               >Print</Button>
-                              {s.status === 'active' && canUpdateParty && getSaleLock(s).canEditParty && (
+                              {s.status === 'cancelled' && (s as any).cancel_return?.return_no && (
+                      <Button variant="secondary" size="sm" onClick={() => navigate(`${PATHS.SALES_RETURNS}?search=${encodeURIComponent((s as any).cancel_return.return_no)}`)}>Return {(s as any).cancel_return.return_no}</Button>
+                    )}
+                    {s.status === 'active' && canUpdateParty && getSaleLock(s).canEditParty && (
                                 <Button variant="secondary" size="sm" icon={<User size={13}/>} style={{ marginLeft: 4 }}
                                   onClick={() => setUpdatePartySale(s)}
                                 >Update Party</Button>
                               )}
                               {s.status === 'active' && getSaleLock(s).canCancel && can('sales.cancel') && (
-                                <Button variant="danger" size="sm" style={{ marginLeft: 4 }} onClick={() => setConfirmCancel(s.id)}>Cancel</Button>
+                                <Button variant="danger" size="sm" style={{ marginLeft: 4 }} onClick={() => openCancel(s.id)}>Cancel</Button>
                               )}
                               {s.status === 'active' && getSaleLock(s).locked && (
                                 <span className="sil-chip" style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', gap: 4 }}
@@ -2029,7 +2059,7 @@ export default function SalesPage() {
                       <Button variant="secondary" size="sm" icon={<User size={13}/>} onClick={() => setUpdatePartySale(s)}>Update Party</Button>
                     )}
                     {s.status === 'active' && getSaleLock(s).canCancel && can('sales.cancel') && (
-                      <Button variant="danger" size="sm" icon={<XCircle size={13}/>} onClick={() => setConfirmCancel(s.id)}>Cancel</Button>
+                      <Button variant="danger" size="sm" icon={<XCircle size={13}/>} onClick={() => openCancel(s.id)}>Cancel</Button>
                     )}
                     {s.status === 'active' && getSaleLock(s).locked && (
                       <span className="sil-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
@@ -2164,17 +2194,52 @@ export default function SalesPage() {
         title="Create Sale"
         message="Are you sure you want to create this sale? This will update your inventory and accounts."
       />
-      <ConfirmDialog
-        open={!!confirmCancel} onClose={() => setConfirmCancel(null)}
-        onConfirm={() => confirmCancel && cancelSale(confirmCancel)}
-        title="Cancel Sale"
-        message={(() => {
+      <Modal
+        open={!!confirmCancel} onClose={closeCancel} size="sm"
+        title={cancelResult ? 'Invoice cancelled' : 'Cancel Invoice'}
+        footer={cancelResult ? (
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setConfirmCancel(null)}>Close</Button>
+            <Button variant="primary" size="sm" data-testid="cancel-view-return"
+              onClick={() => { const no = cancelResult.sales_return_no; setConfirmCancel(null); navigate(`${PATHS.SALES_RETURNS}?search=${encodeURIComponent(no)}`) }}>
+              View Sales Return
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" size="sm" onClick={closeCancel} disabled={cancelBusy}>Keep invoice</Button>
+            <Button variant="danger" size="sm" data-testid="cancel-confirm" onClick={cancelSale} disabled={cancelBusy || cancelReason.trim().length < 3}>
+              {cancelBusy ? 'Cancelling…' : 'Cancel invoice'}
+            </Button>
+          </>
+        )}
+      >
+        {cancelResult ? (
+          <div className="space-y-2 text-sm" data-testid="cancel-result">
+            <div className="flex justify-between"><span className="text-[var(--text-3)]">Original invoice</span><b>{cancelResult.invoice_no}</b></div>
+            <div className="flex justify-between"><span className="text-[var(--text-3)]">Status</span><b style={{ color: '#ef4444' }}>CANCELLED</b></div>
+            <div className="flex justify-between"><span className="text-[var(--text-3)]">Sales Return No.</span><b data-testid="cancel-return-no">{cancelResult.sales_return_no}</b></div>
+            <div className="flex justify-between"><span className="text-[var(--text-3)]">Credit value</span><b>{fmt(cancelResult.net_credit)}</b></div>
+            <p className="text-xs text-[var(--text-3)]">Stock was returned to the original batches and the accounts were reversed. The invoice is kept for audit.</p>
+          </div>
+        ) : (() => {
           const t = sales.find(x => x.id === confirmCancel)
           const lock = t ? getSaleLock(t) : null
-          return `Cancel ${t ? `invoice ${t.invoice_no} (${fmt(t.net_total)})` : 'this sale'}? Stock and the customer's account are reversed, and this cannot be undone.` +
-            (lock?.hoursLeft != null ? ` After about ${lock.hoursLeft} more hour${lock.hoursLeft === 1 ? '' : 's'} the invoice locks and can only be reversed with a Sales Return.` : '')
-        })()} danger
-      />
+          return (
+            <div className="space-y-3">
+              <p className="text-sm text-[var(--text-2)]">
+                {`Cancel ${t ? `invoice ${t.invoice_no} (${fmt(t.net_total)})` : 'this invoice'}? A Sales Return is created automatically: stock goes back to the original batches and the sale, VAT and customer account are reversed. The invoice itself is kept and marked cancelled. This cannot be undone.`}
+                {lock?.hoursLeft != null ? ` After about ${lock.hoursLeft} more hour${lock.hoursLeft === 1 ? '' : 's'} the invoice locks.` : ''}
+              </p>
+              <label className="block text-xs font-semibold text-[var(--text-2)]">Cancellation reason *
+                <textarea data-testid="cancel-reason" className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] p-2 text-sm" rows={3} maxLength={500}
+                  value={cancelReason} onChange={e => setCancelReason(e.target.value)} disabled={cancelBusy} placeholder="e.g. wrong customer / customer cancelled the order" />
+              </label>
+              {cancelErr && <div role="alert" data-testid="cancel-error" className="rounded-md border border-red-300 bg-red-50 p-2 text-xs text-red-700">{cancelErr}</div>}
+            </div>
+          )
+        })()}
+      </Modal>
       <PrintPreviewModal
         data={printData} open={!!printData}
         onClose={() => setPrintData(null)}

@@ -12,6 +12,7 @@
  * limits and voucher numbers all come from the backend (services/salesReturnService.js).
  */
 import { useState, useEffect, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { RotateCcw, FilePlus, List, Search, X, Printer, Eye } from 'lucide-react'
 import { salesReturnsAPI, partiesAPI } from '@/services/api'
 import useUIStore from '@/store/uiStore'
@@ -98,8 +99,10 @@ function AllReturns({ refreshKey }: { refreshKey: number }) {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
+  const [sp] = useSearchParams()
+  const initial = sp.get('search') || ''      // e.g. arriving from a cancelled invoice: ?search=SR-2083-00045
+  const [search, setSearch] = useState(initial)
+  const [q, setQ] = useState(initial)
   const [dFrom, setDFrom] = useState('')
   const [dTo, setDTo] = useState('')
   const [customer, setCustomer] = useState<CustomerOpt | null>(null)
@@ -232,7 +235,8 @@ function AllReturns({ refreshKey }: { refreshKey: number }) {
 
 // ─── Page ────────────────────────────────────────────────────────────────────────
 export default function SalesReturnPage() {
-  const [tab, setTab] = useState('new')
+  const [sp] = useSearchParams()
+  const [tab, setTab] = useState(sp.get('search') ? 'all' : 'new')
   const [refreshKey, setRefreshKey] = useState(0)
   const theme = useUIStore(s => s.theme)
   return (

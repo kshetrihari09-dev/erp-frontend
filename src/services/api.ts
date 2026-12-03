@@ -203,7 +203,7 @@ export const salesAPI = {
      *  for a normal online sale, identical to before this field existed. */
     client_txn_id?: string
   }) => http.post<ApiResponse<Sale>>('/sales', data),
-  cancel: (id: string, data?: { reason?: string }) => http.put(`/sales/${id}/cancel`, data || {}),
+  cancel: (id: string, data?: { reason?: string; client_txn_id?: string; date_ad?: string }) => http.put(`/sales/${id}/cancel`, data || {}),
   /** Read-only: prints so far + the print number the NEXT print will get. Never changes anything. */
   printInfo: (id: string) => http.get<ApiResponse<SalePrintInfo>>(`/sales/${id}/prints`),
   /** Call when a print / PDF save STARTS: atomically reserves the next print number(s) on the server. */

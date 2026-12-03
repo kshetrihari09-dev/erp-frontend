@@ -413,6 +413,9 @@ export interface SaleItem {
 
 export interface Sale {
   id:           string
+  /** Set when the invoice was cancelled through the automatic Sales Return (migration 063). */
+  cancel_return?: { id: string; return_no: string; return_date?: string; net_credit?: number } | null
+  cancel_reason?: string | null
   invoice_no:   string
   date_ad:      string
   date_bs?:     string
