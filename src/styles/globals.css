@@ -7628,7 +7628,7 @@ canvas{
 .sr-row:hover td { background: var(--brand-light); }
 .sr-row.sel td { background: var(--brand-glow); color: var(--text); }
 .sr-ty-SL .sr-c-ty b { color: #ef4444; } .sr-ty-PRN .sr-c-ty b { color: #ef4444; }
-.sr-ty-PU .sr-c-ty b, .sr-ty-RV .sr-c-ty b, .sr-ty-SRN .sr-c-ty b { color: #10b981; } .sr-ty-ADJ .sr-c-ty b { color: #f59e0b; }
+.sr-ty-PU .sr-c-ty b, .sr-ty-RV .sr-c-ty b, .sr-ty-SRN .sr-c-ty b, .sr-ty-SCN .sr-c-ty b { color: #10b981; } .sr-ty-ADJ .sr-c-ty b { color: #f59e0b; }
 .sr-state { text-align: center; padding: 26px 10px !important; color: var(--text-3); font-size: 13px; border-right: none !important; }
 .sr-state-err { color: #ef4444; }
 .sr-spin { animation: sr-rot 1s linear infinite; vertical-align: middle; margin-right: 6px; }

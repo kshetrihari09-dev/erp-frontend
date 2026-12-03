@@ -23,7 +23,7 @@ const money = (n: number) => (Number(n) || 0).toLocaleString('en-IN', { minimumF
 const blankIfZero = (n: number, f: (x: number) => string = num) => (Number(n) ? f(n) : '')
 
 const TY_LABEL: Record<string, string> = {
-  PU: 'Purchase', SL: 'Sale', RV: 'Stock Receipt', SRN: 'Sales Return', PRN: 'Purchase Return', ADJ: 'Adjustment / Opening',
+  PU: 'Purchase', SL: 'Sale', RV: 'Stock Receipt', SRN: 'Sales Return', SCN: 'Sales Cancellation', PRN: 'Purchase Return', ADJ: 'Adjustment / Opening',
 }
 
 const COLS: { key: string; label: string; cls: string }[] = [
@@ -370,7 +370,7 @@ export default function StockRegisterPage() {
           </div>
         </div>
       </div>
-      <div className="sr-legend">PU Purchase · SL Sale · RV Stock Receipt · SRN Sales Return · PRN Purchase Return · ADJ Adjustment/Opening. Free qty on a Sale is shown for reference; it does not change stock.</div>
+      <div className="sr-legend">PU Purchase · SL Sale · RV Stock Receipt · SRN Sales Return · SCN Sales Cancellation · PRN Purchase Return · ADJ Adjustment/Opening. Free qty on a Sale is shown for reference; it does not change stock.</div>
     </div>
   )
 }
