@@ -28,6 +28,7 @@ import {
   ArrowLeft, HelpCircle, Trash2, XCircle, Lock,
 } from 'lucide-react'
 import { salesAPI, partiesAPI, productsAPI } from '@/services/api'
+import { generateClientTxnId } from '@/offline/idGen'
 import { useOffline } from '@/offline/OfflineProvider'
 import { isNetworkError } from '@/offline/syncEngine'
 import { getAllProductsOffline, toProduct as toOfflineProduct } from '@/offline/productLookup'
@@ -601,7 +602,11 @@ export default function SalesPage() {
     const { pctById } = computeItemDiscounts(
       rows, products, discountScope, invoiceDiscount, companyDiscounts, productDiscounts,
     )
+    // ONE idempotency key per submit, used by the online attempt AND the offline queue. If the server commits but the response is
+    // lost (timeout / dropped connection) the request is queued under the SAME key, so the later upload is replayed by the server
+    // instead of creating a second invoice (a duplicate sale + a second stock deduction).
     const payload = {
+      client_txn_id: generateClientTxnId(),
       party_id: data.customer_id || undefined,
       date_ad: data.date, payment_mode: data.payment_mode,
       notes: data.notes,
@@ -702,7 +707,7 @@ export default function SalesPage() {
     // entries for this sale (requirement #7) — this only stores it for
     // syncEngine.ts to upload once the connection returns.
     try {
-      const txn = await enqueueOfflineSale(payload)
+      const txn = await enqueueOfflineSale(payload, { amount: grandTotal, party_name: customers.find(c => c.id === data.customer_id)?.name, doc_date: data.date })
       const ccTotal = validRows.reduce((s, r) => s + (Number(r.cc_amount) || 0), 0)
       setPrintData({
         // txn.temp_ref ("OFFLINE-xxxxxx") — deliberately NOT invoice-
@@ -725,7 +730,8 @@ export default function SalesPage() {
         // server response to read them from yet. Provisional until synced;
         // the server recomputes and owns the real numbers the moment it does.
         subtotal, discountAmt, ccAmount: ccTotal, roundOff, netTotal: grandTotal,
-        paidAmount: grandTotal, dueAmount: 0,
+        // credit sales are NOT paid at the counter: the provisional copy must not claim they are
+        paidAmount: data.payment_mode === 'credit' ? 0 : grandTotal, dueAmount: data.payment_mode === 'credit' ? grandTotal : 0,
         offlinePending: true,
       })
       setFlash({

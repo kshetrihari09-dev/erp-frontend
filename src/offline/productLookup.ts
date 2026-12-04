@@ -15,15 +15,23 @@
  * camera actually decoded.
  */
 import { getOfflineDb, type OfflineProduct, type OfflineBatch } from './db'
+import { reservedByBatch } from './syncQueue'
 import type { ScannedProduct } from '@/types/scanner'
 import type { Product, StockBatch } from '@/types'
 
-function toScannedProduct(p: OfflineProduct, batches: OfflineBatch[]): ScannedProduct {
+/** Cached quantity minus what this device's own not-yet-synced sales already took (see syncQueue.ts reservations). The server
+ *  snapshot itself is never edited, so a refresh cannot double-count; this only stops the device overselling while offline. */
+export function provisionalQty(cached: number, reserved: number | undefined): number {
+  return Math.max(0, Number(cached) + (reserved || 0))
+}
+
+function toScannedProduct(p: OfflineProduct, batches: OfflineBatch[], reserved?: { batch: Map<string, number>; product: Map<string, number> }): ScannedProduct {
+  batches = batches.map(b => ({ ...b, qty_available: provisionalQty(b.qty_available, reserved?.batch.get(b.id)) }))
   return {
     id: p.id, item_code: p.item_code, name: p.name, generic_name: p.generic_name,
     company_name: p.company_name, unit: p.unit, sales_rate: p.sales_rate,
     purchase_rate: p.purchase_rate, mrp: p.mrp, vat_percent: p.vat_percent ?? p.tax_rate,
-    cc_pct: p.cc_pct, current_stock: p.current_stock,
+    cc_pct: p.cc_pct, current_stock: provisionalQty(p.current_stock, reserved?.product.get(p.id)),
     batches: batches
       .filter(b => b.qty_available > 0)
       .sort((a, b) => (a.expiry_date || '').localeCompare(b.expiry_date || ''))
@@ -49,7 +57,7 @@ export async function lookupByCodeOffline(companyId: string, code: string): Prom
   const product = await db.getFromIndex('products', 'barcode', code)
   if (!product || !product.is_active) return null
   const batches = await batchesFor(companyId, product.id)
-  return toScannedProduct(product, batches)
+  return toScannedProduct(product, batches, await reservedByBatch(companyId))
 }
 
 /** SKU (item_code) exact match — same contract as lookupByCodeOffline.
@@ -60,7 +68,7 @@ export async function lookupBySkuOffline(companyId: string, itemCode: string): P
   const product = await db.getFromIndex('products', 'item_code', itemCode)
   if (!product || !product.is_active) return null
   const batches = await batchesFor(companyId, product.id)
-  return toScannedProduct(product, batches)
+  return toScannedProduct(product, batches, await reservedByBatch(companyId))
 }
 
 /** Free-text search across name / brand / generic name / SKU (requirement
@@ -85,7 +93,9 @@ export async function searchProductsOffline(
   while (cursor && results.length < limit * 4) {
     // multiEntry cursor may revisit the same product via a second
     // matching token — dedupe before collecting.
-    if (!matchedIds.has(cursor.value.id)) {
+    // deactivated products stay cached (to mirror the server) but must never be offered for sale — the barcode / SKU lookups
+    // already refuse them; the free-text search did not, so an offline cashier could sell a product the owner had switched off
+    if (!matchedIds.has(cursor.value.id) && cursor.value.is_active) {
       matchedIds.add(cursor.value.id)
       results.push(cursor.value)
     }
@@ -124,8 +134,8 @@ export function toProduct(p: OfflineProduct): Product {
  *  no new IndexedDB store, no network call. */
 export async function getAllProductsOffline(companyId: string): Promise<OfflineProduct[]> {
   const db = await getOfflineDb(companyId)
-  const all = await db.getAll('products')
-  return all.filter(p => p.is_active)
+  const [all, reserved] = await Promise.all([db.getAll('products'), reservedByBatch(companyId)])
+  return all.filter(p => p.is_active).map(p => ({ ...p, current_stock: provisionalQty(p.current_stock, reserved.product.get(p.id)) }))
 }
 
 /** Cached batches for one product, mapped to the app-wide StockBatch
@@ -138,10 +148,12 @@ export async function getAllProductsOffline(companyId: string): Promise<OfflineP
  *  product row rather than needing the caller to supply them. */
 export async function getBatchesOffline(companyId: string, productId: string): Promise<StockBatch[]> {
   const db = await getOfflineDb(companyId)
-  const [product, batches] = await Promise.all([
+  const [product, rawBatches, reserved] = await Promise.all([
     db.get('products', productId),
     batchesFor(companyId, productId),
+    reservedByBatch(companyId),
   ])
+  const batches = rawBatches.map(b => ({ ...b, qty_available: provisionalQty(b.qty_available, reserved.batch.get(b.id)) }))
   return batches
     .filter(b => b.qty_available > 0)
     .sort((a, b) => (a.expiry_date || '').localeCompare(b.expiry_date || ''))

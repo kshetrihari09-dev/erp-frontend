@@ -574,6 +574,13 @@ export const remindersAPI = {
 }
 
 // ─── Parties ──────────────────────────────────────────────────────────────────
+/** Offline catalog sync helpers (backend routes/offlineSync.ts): the SERVER clock, and the ids that still exist (to detect deletions). */
+export const offlineAPI = {
+  time:     () => http.get<ApiResponse<{ server_time: string }>>('/offline/time'),
+  manifest: (params: { entity: 'products' | 'customers' | 'suppliers'; page?: number; limit?: number }) =>
+    http.get<ApiResponse<{ server_time: string; entity: string; total: number; page: number; limit: number; ids: string[] }>>(`/offline/manifest/${params.entity}`, { params: { page: params.page, limit: params.limit } }),
+}
+
 export const partiesAPI = {
   customers:      (params?: Params) => http.get<ApiResponse<Party[]>>('/parties/customers', { params }),
   suppliers:      (params?: Params) => http.get<ApiResponse<Party[]>>('/parties/suppliers', { params }),

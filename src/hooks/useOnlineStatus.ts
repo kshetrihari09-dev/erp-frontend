@@ -16,8 +16,14 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { config } from '@/config/env'
+import { getEffectiveApiBaseUrl } from '@/config/serverConnection'
 
-const HEALTH_URL = `${config.backendUrl}/health`
+/** Resolved at CALL time, not import time: in LAN mode the server is chosen at runtime (config/serverConnection.ts), and the
+ *  old module-level constant kept pinging the build-time default (localhost:5000) — so a LAN device was judged "online" or
+ *  "offline" by the wrong machine. This pings the server the app is actually talking to, never any other. */
+export function healthUrl(): string {
+  return `${getEffectiveApiBaseUrl(config.apiBaseUrl).replace(/\/api\/v1\/?$/, '')}/health`
+}
 const POLL_INTERVAL_MS = 15_000   // only used while believed offline — see below
 const PING_TIMEOUT_MS  = 5_000
 
@@ -25,7 +31,7 @@ async function pingBackend(): Promise<boolean> {
   try {
     const controller = new AbortController()
     const t = setTimeout(() => controller.abort(), PING_TIMEOUT_MS)
-    const res = await fetch(HEALTH_URL, { method: 'GET', signal: controller.signal, cache: 'no-store' })
+    const res = await fetch(healthUrl(), { method: 'GET', signal: controller.signal, cache: 'no-store' })
     clearTimeout(t)
     return res.ok
   } catch {

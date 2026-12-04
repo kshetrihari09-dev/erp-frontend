@@ -1,51 +1,73 @@
 /**
  * modules/connect/ServerGate.tsx
  *
- * The App Start → "Saved Server?" branch from the spec:
- *   - No saved server  → render ServerConnectScreen (find/scan/enter + pair)
- *   - Saved server     → test it; if reachable, render the app as normal;
- *                        if not, show "Server unavailable" with
- *                        Retry / Find Another Server / Change Server
+ * The App Start → "Saved Server?" branch for LAN-mode builds (config.lanMode):
+ *   - No saved server  → ServerConnectScreen (find / scan / enter + pair)
+ *   - Saved server     → probe it. Reachable → render the app. UNREACHABLE → the app STILL RENDERS (shell from the service-worker
+ *                        cache): a slim "Server offline" bar shows which server is meant, the original server is re-probed
+ *                        automatically, and the person can work in the offline workspace (offline sign-in, cached catalogue,
+ *                        queued transactions) until it returns.
  *
- * Only active in LAN-mode builds (config.lanMode) — a normal cloud build
- * (frontend pointed at one fixed hosted backend) never renders this at
- * all, so this can't add a screen or a delay to existing deployments. See
- * config/env.ts / config/serverConnection.ts for the full reasoning.
+ * Previously an unreachable saved server replaced the whole app with a blocking "Server unavailable" card, so a LAN outage
+ * made even already-cached offline billing unreachable.
  *
- * Deliberately does NOT auto-switch to a different discovered server when
- * the saved one is unreachable (requirement #11 — "do not silently switch
- * to another server", "prevent accidental connection to a different
- * company's server") — the person must explicitly choose Retry / Find
- * Another / Change Server.
+ * Never silently connects anywhere else (no auto-discovery switch): "Find another server" / "Change server" are explicit buttons
+ * in the bar. Only the SAVED server is ever probed, so company identity and data isolation are preserved; pending transactions
+ * stay in that company's IndexedDB until that same server answers.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ServerOff, RefreshCw, Search, LogOut } from 'lucide-react'
-import { Card, Button } from '@/components/ui'
 import { config } from '@/config/env'
 import { getSavedServer, clearSavedServer, type SavedServer } from '@/config/serverConnection'
 import { probeServerUrl } from '@/services/discovery'
 import ServerConnectScreen from './ServerConnectScreen'
 
-type Status = 'checking' | 'ok' | 'unreachable' | 'none'
+export type ServerStatus = 'checking' | 'ok' | 'unreachable' | 'none'
+
+export interface ServerGateState {
+  status: ServerStatus
+  saved: SavedServer | null
+  /** true when the saved LAN server is not answering (the app is running from cache) */
+  serverOffline: boolean
+  retry: () => void
+}
+const ServerGateContext = createContext<ServerGateState>({ status: 'ok', saved: null, serverOffline: false, retry: () => {} })
+/** Lets the login screen / status UI know the saved server is down (to offer the offline workspace). */
+export const useServerGate = () => useContext(ServerGateContext)
+
+/** How often the ORIGINAL saved server is re-probed while it is down. */
+export const RECONNECT_INTERVAL_MS = 10_000
 
 export default function ServerGate({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<Status>(config.lanMode ? 'checking' : 'ok')
+  const [status, setStatus] = useState<ServerStatus>(config.lanMode ? 'checking' : 'ok')
   const [saved, setSaved] = useState<SavedServer | null>(null)
   const [forceConnect, setForceConnect] = useState(false)
+  const probing = useRef(false)
 
   const testSaved = useCallback(async () => {
-    const server = getSavedServer()
-    setSaved(server)
-    if (!server) { setStatus('none'); return }
-    setStatus('checking')
-    const found = await probeServerUrl(server.baseUrl)
-    setStatus(found ? 'ok' : 'unreachable')
+    if (probing.current) return
+    probing.current = true
+    try {
+      const server = getSavedServer()
+      setSaved(server)
+      if (!server) { setStatus('none'); return }
+      const found = await probeServerUrl(server.baseUrl)        // only the SAVED server — never another one
+      setStatus(found ? 'ok' : 'unreachable')
+    } finally { probing.current = false }
   }, [])
 
+  useEffect(() => { if (config.lanMode) void testSaved() }, [testSaved])
+
+  // Automatic reconnect to the original saved server while it is down.
   useEffect(() => {
-    if (!config.lanMode) return
-    void testSaved()
-  }, [testSaved])
+    if (!config.lanMode || status !== 'unreachable') return
+    const t = setInterval(() => { void testSaved() }, RECONNECT_INTERVAL_MS)
+    const onOnline = () => { void testSaved() }
+    window.addEventListener('online', onOnline)
+    return () => { clearInterval(t); window.removeEventListener('online', onOnline) }
+  }, [status, testSaved])
+
+  const ctx = useMemo<ServerGateState>(() => ({ status, saved, serverOffline: status === 'unreachable', retry: () => { void testSaved() } }), [status, saved, testSaved])
 
   if (!config.lanMode) return <>{children}</>
 
@@ -63,39 +85,29 @@ export default function ServerGate({ children }: { children: ReactNode }) {
     )
   }
 
-  if (status === 'unreachable') {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--surface-2)] p-4">
-        <div className="w-full max-w-sm">
-          <Card>
-            <div className="flex flex-col items-center text-center gap-3 py-2">
-              <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center">
-                <ServerOff size={22} />
-              </div>
-              <div>
-                <p className="font-semibold text-[var(--text)]">Server unavailable</p>
-                <p className="text-sm text-[var(--text-4)] mt-1">
-                  Couldn't reach <span className="font-medium">{saved?.name}</span>{saved ? ` (${new URL(saved.baseUrl).host})` : ''}.
-                  Make sure the server PC is on and this device is on the same network.
-                </p>
-              </div>
-              <div className="flex flex-col gap-2 w-full pt-2">
-                <Button variant="primary" onClick={() => void testSaved()}>
-                  <RefreshCw size={14} /> Retry
-                </Button>
-                <Button variant="secondary" onClick={() => setForceConnect(true)}>
-                  <Search size={14} /> Find Another Server
-                </Button>
-                <Button variant="ghost" onClick={() => { clearSavedServer(); setForceConnect(true) }}>
-                  <LogOut size={14} /> Change Server
-                </Button>
-              </div>
-            </div>
-          </Card>
+  return (
+    <ServerGateContext.Provider value={ctx}>
+      {status === 'unreachable' && (
+        <div role="status" data-testid="server-offline-bar" style={{
+          position: 'sticky', top: 0, zIndex: 9999, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+          padding: '6px 12px', background: '#fef3c7', color: '#92400e', borderBottom: '1px solid #fcd34d', fontSize: 12,
+        }}>
+          <ServerOff size={14} />
+          <span>
+            <b>Server offline</b> — {saved?.name}{saved ? ` (${safeHost(saved.baseUrl)})` : ''}. Working from saved data; transactions are kept safely and
+            will upload automatically when this server is back.
+          </span>
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+            <button type="button" onClick={() => void testSaved()} style={barBtn}><RefreshCw size={12} /> Retry now</button>
+            <button type="button" onClick={() => setForceConnect(true)} style={barBtn}><Search size={12} /> Find another server</button>
+            <button type="button" onClick={() => { if (window.confirm('Change server? Offline data stays on this device, but you will connect to a different server.')) { clearSavedServer(); setForceConnect(true) } }} style={barBtn}><LogOut size={12} /> Change server</button>
+          </span>
         </div>
-      </div>
-    )
-  }
-
-  return <>{children}</>
+      )}
+      {children}
+    </ServerGateContext.Provider>
+  )
 }
+
+const barBtn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, border: '1px solid #d97706', background: 'transparent', color: '#92400e', cursor: 'pointer', fontSize: 12 }
+function safeHost(url: string) { try { return new URL(url).host } catch { return url } }

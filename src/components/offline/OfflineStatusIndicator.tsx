@@ -16,7 +16,7 @@ import PendingTransactionsPanel from './PendingTransactionsPanel'
 
 export default function OfflineStatusIndicator() {
   const company = useAuthStore(s => s.company)
-  const { isOnline, syncPhase, pendingCount, justSyncedCount } = useOffline()
+  const { isOnline, syncPhase, pendingCount, justSyncedCount, stats, needsLogin } = useOffline()
   const [panelOpen, setPanelOpen] = useState(false)
 
   // No company = not logged in yet — nothing to show a connection status
@@ -29,11 +29,15 @@ export default function OfflineStatusIndicator() {
   let border = 'rgba(22,163,74,0.28)'
 
   if (!isOnline) {
-    label = '🟠 Offline — Transactions will sync automatically'
+    label = pendingCount > 0 ? `🟠 Offline — ${pendingCount} waiting to sync` : '🟠 Offline — Transactions will sync automatically'
     bg = 'rgba(217,119,6,0.12)'; color = '#b45309'; border = 'rgba(217,119,6,0.3)'
   } else if (syncPhase === 'syncing-queue' && pendingCount > 0) {
     label = `🔄 Syncing ${pendingCount} transaction${pendingCount === 1 ? '' : 's'}...`
     bg = 'rgba(37,99,235,0.12)'; color = '#1d4ed8'; border = 'rgba(37,99,235,0.3)'
+  } else if (stats.attention > 0 || needsLogin) {
+    // something a person must act on beats every other ambient state
+    label = needsLogin ? '🟠 Sign in again to sync' : `⚠️ ${stats.attention} transaction${stats.attention === 1 ? '' : 's'} need${stats.attention === 1 ? 's' : ''} attention`
+    bg = 'rgba(220,38,38,0.12)'; color = '#b91c1c'; border = 'rgba(220,38,38,0.3)'
   } else if (justSyncedCount > 0) {
     label = '🟢 All transactions synced'
   } else if (pendingCount > 0) {

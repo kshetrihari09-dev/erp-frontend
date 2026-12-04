@@ -43,10 +43,14 @@ interface AuthState {
   user:            User | null
   company:         Company | null
   isAuthenticated: boolean
+  /** true = unlocked by the device-local offline sign-in (offline/offlineSession.ts): LOCAL authorization only, no server token. */
+  offlineSession:  boolean
   /** Bumps when the whole signed-in UI must be rebuilt from scratch (company switch) — see app/Router.tsx. */
   sessionEpoch:    number
 
   setAuth:        (p: SessionPayload) => void
+  /** Enter the offline workspace (no token). Only offline/offlineSession.ts calls this, after verifying the device-local verifier. */
+  startOfflineSession: (p: { user: User; company: Company }) => void
   /** Replace the session with another company's (company switch): new tokens AND a fresh UI tree, with no page load. */
   replaceSession: (p: SessionPayload) => void
   setTokens:      (t: { token: string; refreshToken?: string | null }) => void
@@ -58,7 +62,7 @@ interface AuthState {
   hasRole:        (role: UserRole | UserRole[]) => boolean
 }
 
-const EMPTY = { token: null, refreshToken: null, user: null, company: null, isAuthenticated: false }
+const EMPTY = { token: null, refreshToken: null, user: null, company: null, isAuthenticated: false, offlineSession: false }
 
 const useAuthStore = create<AuthState>()((set, get) => ({
   ...EMPTY,
@@ -66,12 +70,17 @@ const useAuthStore = create<AuthState>()((set, get) => ({
 
   setAuth: ({ token, refreshToken, user, company }) => {
     clearApiResponseCache()                  // a new sign-in never sees the previous session's cached responses
-    set({ token, refreshToken: refreshToken ?? null, user, company, isAuthenticated: true })
+    set({ token, refreshToken: refreshToken ?? null, user, company, isAuthenticated: true, offlineSession: false })
+  },
+
+  startOfflineSession: ({ user, company }) => {
+    clearApiResponseCache()
+    set({ token: null, refreshToken: null, user, company, isAuthenticated: true, offlineSession: true })
   },
 
   replaceSession: ({ token, refreshToken, user, company }) => {
     clearApiResponseCache()                  // cached responses belong to the previous company
-    set(s => ({ token, refreshToken: refreshToken ?? null, user, company, isAuthenticated: true, sessionEpoch: s.sessionEpoch + 1 }))
+    set(s => ({ token, refreshToken: refreshToken ?? null, user, company, isAuthenticated: true, offlineSession: false, sessionEpoch: s.sessionEpoch + 1 }))
   },
 
   setTokens: ({ token, refreshToken }) =>

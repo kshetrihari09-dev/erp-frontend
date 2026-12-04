@@ -19,6 +19,8 @@ import {
 } from 'lucide-react'
 import { authAPI } from '@/services/api'
 import useAuthStore from '@/store/authStore'
+import { useServerGate } from '@/modules/connect/ServerGate'
+import { OFFLINE_LOGIN_ENABLED, offlineLogin, rememberForOffline } from '@/offline/offlineSession'
 import { PATHS } from '@/constants'
 import { landingPathFor } from '@/constants/permissions'
 import { Spinner } from '@/components/ui'
@@ -398,6 +400,11 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const setAuth  = useAuthStore(s => s.setAuth)
+  const startOfflineSession = useAuthStore(s => s.startOfflineSession)
+  const { serverOffline } = useServerGate()
+  // opt-in (off unless the build enables it): keep a device-local verifier so this account can open the OFFLINE workspace later
+  const [offlineOptIn, setOfflineOptIn] = useState(false)
+  const pwRef = useRef<{ email: string; password: string } | null>(null)   // memory only, cleared right after use
 
   const [mode, setMode]             = useState<LoginMode>('password')
   const [showPw, setShowPw]         = useState(false)
@@ -419,6 +426,11 @@ export default function LoginPage() {
   const finishLogin = (body: { token: string; refresh_token?: string; user: any; company: any }) => {
     // Memory only: neither token is ever written to browser storage (store/authStore.ts), so a reload / reopen starts at login.
     setAuth({ token: body.token, refreshToken: body.refresh_token ?? null, user: body.user, company: body.company })
+    if (OFFLINE_LOGIN_ENABLED && offlineOptIn && pwRef.current) {
+      const { email, password } = pwRef.current
+      void rememberForOffline({ email, password, user: body.user, company: body.company }).catch(() => { /* never blocks sign-in */ })
+    }
+    pwRef.current = null
     const perms: string[] = body.user?.permissions || []
     const from = (location.state as any)?.from?.pathname
     // Each verified role lands on a screen it may open (Admin/Manager → dashboard, Cashier → billing, …).
@@ -458,8 +470,31 @@ export default function LoginPage() {
   const showToast = (msg: string) => { setToast(msg); setTimeout(()=>setToast(''), 3000) }
   const destination = otpChannel==='email' ? emailInput.toLowerCase().trim() : validateNepalPhone(phoneInput)||phoneInput
 
+  /** Device-local sign-in for the offline workspace (opt-in; see offline/offlineSession.ts). Returns true when it handled the attempt. */
+  const tryOfflineSignIn = async (data: PwForm): Promise<boolean> => {
+    if (!OFFLINE_LOGIN_ENABLED) return false
+    const r = await offlineLogin(data.email, data.password)
+    if (r.ok) {
+      startOfflineSession({ user: r.user, company: r.company })
+      navigate(PATHS.SALES, { replace: true })
+      return true
+    }
+    const msg: Record<string, string> = {
+      no_account: 'The server cannot be reached and this device has no offline access for this account. Connect to the server and sign in once with “Allow offline sign-in on this device”.',
+      bad_password: `Wrong password${'attemptsLeft' in r && r.attemptsLeft != null ? ` (${r.attemptsLeft} attempt${r.attemptsLeft === 1 ? '' : 's'} left)` : ''}.`,
+      expired: 'Offline access for this account has expired. Connect to the server and sign in online once.',
+      locked: 'Too many wrong passwords. Offline sign-in is locked for 5 minutes.',
+      disabled: '',
+    }
+    setPwErr(msg[r.reason] || 'Offline sign-in failed')
+    return true
+  }
+
   const onPasswordSubmit = async (data: PwForm) => {
     setPwErr('')
+    pwRef.current = { email: data.email, password: data.password }
+    // The saved server is known to be down (or the browser has no network): go straight to the offline workspace sign-in
+    if ((serverOffline || !navigator.onLine) && await tryOfflineSignIn(data)) return
     try {
       const res  = await authAPI.login(data)
       const body = res.data.data
@@ -470,7 +505,11 @@ export default function LoginPage() {
       const tok  = body.token || (body as any).access_token
       if (!tok) throw new Error('No token received')
       finishLogin({ token: tok, refresh_token: body.refresh_token, user: body.user, company: body.company })
-    } catch (e: any) { setPwErr(e.message||'Login failed') }
+    } catch (e: any) {
+      // no HTTP response at all = the server is unreachable (not a wrong password): offer the offline workspace sign-in
+      if (e?.status === undefined && await tryOfflineSignIn(data)) return
+      setPwErr(e.message||'Login failed')
+    }
   }
 
   const handleSendOTP = async (e: React.FormEvent) => {
@@ -622,6 +661,11 @@ export default function LoginPage() {
                         <input type="checkbox" checked={rememberMe} onChange={e=>setRememberMe(e.target.checked)}
                           style={{ accentColor:'#6366f1', width:14, height:14 }}/> Remember me
                       </label>
+                      {OFFLINE_LOGIN_ENABLED && (
+                        <label style={{ display:'flex', alignItems:'center', gap:8, cursor:'pointer', color:'rgba(255,255,255,0.4)', fontSize:12 }} title="Stores a salted password check and your profile on THIS device so you can reach the offline billing workspace without a connection. No password or token is stored.">
+                          <input type="checkbox" data-testid="offline-optin" checked={offlineOptIn} onChange={e=>setOfflineOptIn(e.target.checked)} style={{ accentColor:'#6366f1', width:14, height:14 }}/> Allow offline sign-in on this device
+                        </label>
+                      )}
                       <button type="button" style={{ background:'none', border:'none', cursor:'pointer', color:'#a5b4fc', fontSize:13, fontWeight:500 }}>
                         Forgot password?
                       </button>

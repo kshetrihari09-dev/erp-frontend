@@ -66,6 +66,21 @@ export interface OfflineBatch {
   sales_rate:    number
 }
 
+/** Quantity an offline (not yet synced) transaction has taken out of / put into a batch, tracked here instead of editing the
+ *  server-derived `batches` rows: the server snapshot stays pristine, so a catalog refresh can never double-count a quantity
+ *  that has since synced. Offline lookups show  qty_available − Σ reservations.  Released when the transaction syncs or is
+ *  discarded. (Section 8: the server stays authoritative; this only stops the SAME device overselling while offline.) */
+export interface StockReservation {
+  key:           string   // `${client_txn_id}:${line index}`
+  client_txn_id: string
+  product_id:    string
+  batch_id?:     string
+  batch_no?:     string
+  /** negative = stock taken out (sale), positive = stock brought in (purchase) */
+  qty_delta:     number
+  created_at:    string
+}
+
 export interface OfflineParty {
   id:              string
   code:            string
@@ -76,7 +91,20 @@ export interface OfflineParty {
   current_balance: number
 }
 
-export type SyncStatus = 'pending' | 'syncing' | 'synced' | 'failed'
+/** pending   waiting for a connection / its turn
+ *  syncing   an upload is in flight (a crash mid-upload is recovered back to pending on the next start)
+ *  failed    the last attempt failed for a RETRYABLE reason (network / 5xx / 429): retried automatically at next_retry_at
+ *  attention the server answered with a business rejection (stock conflict, locked fiscal year, permission, validation…):
+ *            retrying the identical payload cannot succeed — a person must act (fix & retry, or deliberately discard)
+ *  synced    accepted by the server (server_response holds the real voucher / invoice number) */
+export type SyncStatus = 'pending' | 'syncing' | 'synced' | 'failed' | 'attention'
+
+/** Business transaction kinds the queue can carry. Only kinds whose server route is idempotent on client_txn_id AND
+ *  whose business rules can be evaluated without server-side history are queueable (see syncEngine.ts REGISTRY). */
+export type QueuedTxnType = 'sale' | 'purchase'
+
+/** Why a transaction is not synced — drives the wording and the "needs attention" list. */
+export type SyncErrorKind = 'network' | 'server' | 'stock_conflict' | 'fiscal_locked' | 'permission' | 'validation' | 'session' | 'unknown'
 
 /** One queued offline transaction. Deliberately generic (`type` +
  *  `payload`) rather than a sales-only shape — requirement #6 lists
@@ -91,7 +119,7 @@ export interface QueuedTransaction {
    *  never regenerated on retry, which is exactly what lets the server
    *  recognize a retried upload as the same transaction. */
   client_txn_id: string
-  type:          'sale'  // | 'purchase' | 'return' | 'payment' | 'stock_adjustment' | 'voucher' (future)
+  type:          QueuedTxnType
   created_at:    string  // ISO — also the queue's natural upload order
   device_id:     string
   user_id:       string
@@ -111,6 +139,15 @@ export interface QueuedTransaction {
    *  on an item that's never failed yet (attempted immediately). */
   next_retry_at?: string
   last_error?:   string
+  error_kind?:   SyncErrorKind
+  /** HTTP status / server `code` of the last failure — kept so a person (or support) sees the real reason. */
+  error_code?:   string | number
+  /** Count of every upload attempt ever made (retry_count is reset by a manual retry; this never is). */
+  attempts?:     number
+  last_attempt_at?: string
+  synced_at?:    string
+  /** Display-only facts captured at queue time (never re-derived from the payload) for the status dashboard. */
+  summary?:      { amount?: number; party_name?: string; doc_date?: string }
   /** Set once status becomes 'synced' — the real server response, so the
    *  UI can show the real invoice number without a second network call. */
   server_response?: Record<string, unknown>
@@ -137,13 +174,26 @@ interface OfflineDBSchema extends DBSchema {
     value: QueuedTransaction
     indexes: { status: string; created_at: string }
   }
+  suppliers: {
+    key: string
+    value: OfflineParty
+    indexes: { phone: string }
+  }
+  reservations: {
+    key: string
+    value: StockReservation
+    indexes: { batch_id: string; product_id: string; client_txn_id: string }
+  }
   meta: {
     key: string
     value: { key: string; value: unknown }
   }
 }
 
-const DB_VERSION = 1
+/** v2 (non-destructive): + suppliers, + reservations; queue rows from v1 are kept and normalised (see upgrade()). */
+const DB_VERSION = 2
+/** Retries after which a retryable failure is escalated to 'attention' — shared with syncEngine.ts. */
+export const MAX_RETRIES = 8
 const dbCache = new Map<string, Promise<IDBPDatabase<OfflineDBSchema>>>()
 
 /** IndexedDB database name for a given company — see the module docblock
@@ -159,7 +209,7 @@ export function getOfflineDb(companyId: string): Promise<IDBPDatabase<OfflineDBS
   if (existing) return existing
 
   existing = openDB<OfflineDBSchema>(name, DB_VERSION, {
-    upgrade(db) {
+    async upgrade(db, oldVersion, _newVersion, tx) {
       if (!db.objectStoreNames.contains('products')) {
         const s = db.createObjectStore('products', { keyPath: 'id' })
         s.createIndex('barcode', 'barcode')
@@ -181,6 +231,32 @@ export function getOfflineDb(companyId: string): Promise<IDBPDatabase<OfflineDBS
       }
       if (!db.objectStoreNames.contains('meta')) {
         db.createObjectStore('meta', { keyPath: 'key' })
+      }
+      if (!db.objectStoreNames.contains('suppliers')) {
+        const s = db.createObjectStore('suppliers', { keyPath: 'id' })
+        s.createIndex('phone', 'phone')
+      }
+      if (!db.objectStoreNames.contains('reservations')) {
+        const s = db.createObjectStore('reservations', { keyPath: 'key' })
+        s.createIndex('batch_id', 'batch_id')
+        s.createIndex('product_id', 'product_id')
+        s.createIndex('client_txn_id', 'client_txn_id')
+      }
+      // v1 → v2: keep every queued transaction, only normalise state that the old engine could leave ambiguous.
+      if (oldVersion === 1) {
+        const q = tx.objectStore('syncQueue')
+        let c = await q.openCursor()
+        while (c) {
+          const t = c.value as QueuedTransaction
+          let next: QueuedTransaction | null = null
+          // an upload that was in flight when the tab / browser died: its outcome is unknown, so it goes back to the queue —
+          // the server's client_txn_id idempotency makes the re-upload safe (it replays the stored result, never posts twice)
+          if (t.status === 'syncing') next = { ...t, status: 'pending' }
+          // exhausted / non-retryable failures were previously 'failed' forever; they are exactly "needs attention"
+          else if (t.status === 'failed' && t.retry_count >= MAX_RETRIES) next = { ...t, status: 'attention', error_kind: t.error_kind ?? 'unknown' }
+          if (next) await c.update(next)
+          c = await c.continue()
+        }
       }
     },
   })

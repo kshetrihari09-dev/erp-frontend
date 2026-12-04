@@ -1,5 +1,5 @@
 /**
- * PendingTransactionsPanel.tsx
+ * PendingTransactionsPanel.tsx — the Offline Status Dashboard
  *
  * The actual "where do I see pending sales bills" screen — until now the
  * only thing surfacing the offline queue was OfflineStatusIndicator's
@@ -25,176 +25,132 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Clock, RefreshCw, AlertTriangle, Trash2, WifiOff, Loader2, CheckCircle2 } from 'lucide-react'
+import { X, Clock, RefreshCw, AlertTriangle, Trash2, WifiOff, Loader2, CheckCircle2, Database, RotateCcw } from 'lucide-react'
 import { useOffline } from '@/offline/OfflineProvider'
 import type { QueuedTransaction } from '@/offline/db'
+import { TYPE_LABEL, amountOf, describe, formatAgo, serverNumber, sortForDashboard } from '@/offline/statusModel'
 
-interface Props {
-  onClose: () => void
+interface Props { onClose: () => void }
+
+function Badge({ item }: { item: QueuedTransaction }) {
+  const d = describe(item)
+  const Icon = d.tone === 'ok' ? CheckCircle2 : d.tone === 'danger' ? AlertTriangle : d.tone === 'info' ? Loader2 : d.tone === 'warn' ? Clock : WifiOff
+  const cls = d.tone === 'ok' ? 'synced' : d.tone === 'danger' ? 'danger' : d.tone === 'info' ? 'syncing' : d.tone === 'warn' ? 'warn' : 'pending'
+  return <span className={`ptp-badge ptp-badge--${cls}`}><Icon size={12} className={d.tone === 'info' ? 'ptp-spin' : ''} /> {d.label}</span>
 }
 
-function isPermanentlyFailed(item: QueuedTransaction): boolean {
-  return item.status === 'failed' && !item.next_retry_at
-}
-
-function estimateTotal(item: QueuedTransaction): number {
-  const items = (item.payload?.items as any[]) || []
-  return items.reduce((sum, it) => sum + (Number(it.amount) || 0) + (Number(it.cc_amount) || 0), 0)
-}
-
-function itemCount(item: QueuedTransaction): number {
-  return ((item.payload?.items as any[]) || []).length
-}
-
-function StatusBadge({ item }: { item: QueuedTransaction }) {
-  if (item.status === 'synced') {
-    return <span className="ptp-badge ptp-badge--synced"><CheckCircle2 size={12} /> Synced</span>
-  }
-  if (item.status === 'syncing') {
-    return <span className="ptp-badge ptp-badge--syncing"><Loader2 size={12} className="ptp-spin" /> Syncing…</span>
-  }
-  if (isPermanentlyFailed(item)) {
-    return <span className="ptp-badge ptp-badge--danger"><AlertTriangle size={12} /> Needs attention</span>
-  }
-  if (item.status === 'failed') {
-    return <span className="ptp-badge ptp-badge--warn"><Clock size={12} /> Waiting to retry</span>
-  }
-  return <span className="ptp-badge ptp-badge--pending"><WifiOff size={12} /> Pending upload</span>
-}
+const stat: React.CSSProperties = { flex: '1 1 90px', padding: '6px 10px', borderRadius: 8, background: 'var(--surface-2)', fontSize: 12 }
 
 export default function PendingTransactionsPanel({ onClose }: Props) {
-  const { listPendingTransactions, retryTransaction, discardTransaction, syncNow, isOnline } = useOffline()
+  const {
+    listPendingTransactions, retryTransaction, discardTransaction, syncNow, retryFailed, refreshCatalog,
+    isOnline, stats, catalog, catalogProgress, syncPhase, needsLogin, storageProblem,
+  } = useOffline()
   const [items, setItems]     = useState<QueuedTransaction[]>([])
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId]   = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
-    const all = await listPendingTransactions()
-    // Newest first, synced ones (kept briefly by the queue) at the bottom —
-    // what needs a person's eyes belongs at the top.
-    setItems(
-      [...all].sort((a, b) => {
-        if (a.status === 'synced' && b.status !== 'synced') return 1
-        if (b.status === 'synced' && a.status !== 'synced') return -1
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      }),
-    )
+    setItems(sortForDashboard(await listPendingTransactions()))
     setLoading(false)
   }, [listPendingTransactions])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => { void refresh() }, [refresh, stats])
+  useEffect(() => { const id = setInterval(refresh, 5000); return () => clearInterval(id) }, [refresh])
 
-  // Light auto-refresh while open so a backoff countdown ticking over, or
-  // another tab's sync run completing, doesn't look frozen.
-  useEffect(() => {
-    const id = setInterval(refresh, 5000)
-    return () => clearInterval(id)
-  }, [refresh])
-
-  async function handleRetry(clientTxnId: string) {
-    setBusyId(clientTxnId)
-    try {
-      await retryTransaction(clientTxnId)
-      await refresh()
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  async function handleDiscard(clientTxnId: string) {
-    if (!window.confirm('Discard this transaction? It will NOT be uploaded — this cannot be undone.')) return
-    setBusyId(clientTxnId)
-    try {
-      await discardTransaction(clientTxnId)
-      await refresh()
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  async function handleSyncAll() {
-    setLoading(true)
-    await syncNow()
-    await refresh()
-  }
-
-  const outstanding = items.filter(i => i.status !== 'synced')
+  async function act(id: string, fn: () => Promise<void>) { setBusyId(id); try { await fn(); await refresh() } finally { setBusyId(null) } }
+  const busy = syncPhase !== 'idle'
+  const outstanding = stats.pending + stats.syncing + stats.failed + stats.attention
+  const attention = stats.attention + (needsLogin ? 1 : 0)
 
   return createPortal(
     <div className="ptp-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="ptp-panel" role="dialog" aria-modal="true" aria-label="Pending Sales Transactions">
+      <div className="ptp-panel" role="dialog" aria-modal="true" aria-label="Offline status">
         <div className="ptp-header">
           <div>
-            <h2 className="ptp-title">Pending Sales Bills</h2>
-            <p className="ptp-subtitle">
-              {outstanding.length === 0
-                ? 'Everything is synced.'
-                : `${outstanding.length} transaction${outstanding.length === 1 ? '' : 's'} not yet on the server`}
-            </p>
+            <h2 className="ptp-title">Offline &amp; Sync Status</h2>
+            <p className="ptp-subtitle">{outstanding === 0 ? 'Everything is synced.' : `${outstanding} transaction${outstanding === 1 ? '' : 's'} not yet on the server`}</p>
           </div>
           <button type="button" className="ptp-close" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </div>
 
-        <div className="ptp-toolbar">
-          <span className="ptp-conn">{isOnline ? '🟢 Online' : '🟠 Offline'}</span>
-          <button type="button" className="ptp-btn-sync" onClick={handleSyncAll} disabled={!isOnline || loading}>
-            <RefreshCw size={13} className={loading ? 'ptp-spin' : ''} /> Sync now
+        <div className="ptp-toolbar" style={{ flexWrap: 'wrap', gap: 6 }}>
+          <span className="ptp-conn" data-testid="offline-conn">{isOnline ? '🟢 Online' : '🟠 Offline'}</span>
+          <button type="button" className="ptp-btn-sync" data-testid="sync-now" onClick={() => void syncNow()} disabled={!isOnline || busy}>
+            <RefreshCw size={13} className={busy ? 'ptp-spin' : ''} /> Sync now
           </button>
+          <button type="button" className="ptp-btn-sync" data-testid="retry-failed" onClick={() => void retryFailed()} disabled={!isOnline || busy || stats.failed + stats.attention === 0}>
+            <RotateCcw size={13} /> Retry failed
+          </button>
+          <button type="button" className="ptp-btn-sync" data-testid="refresh-catalog" onClick={() => void refreshCatalog({ forceFull: true })} disabled={!isOnline || busy} title="Re-download products, batches, customers and suppliers">
+            <Database size={13} /> Refresh offline data
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 14px 8px' }} data-testid="offline-stats">
+          <div style={stat}><b>{stats.pending}</b> pending</div>
+          <div style={stat}><b>{stats.synced}</b> synced</div>
+          <div style={stat}><b>{stats.failed}</b> retrying</div>
+          <div style={{ ...stat, background: attention ? 'rgba(220,38,38,.12)' : stat.background }}><b>{stats.attention}</b> need attention</div>
+        </div>
+        <div style={{ padding: '0 14px 8px', fontSize: 12, color: 'var(--text-3)' }}>
+          <div>Offline data last updated: <b data-testid="last-catalog">{formatAgo(catalog?.lastCatalogSync)}</b>
+            {catalog ? ` · ${catalog.counts.products} products · ${catalog.counts.batches} batches · ${catalog.counts.customers} customers · ${catalog.counts.suppliers} suppliers` : ''}</div>
+          <div>Transactions last synced: <b data-testid="last-txn">{formatAgo(stats.lastSyncedAt)}</b></div>
+          {catalogProgress && catalogProgress.phase !== 'done' && (
+            <div data-testid="catalog-progress" style={{ marginTop: 4 }}>
+              Updating offline data — {catalogProgress.phase} ({catalogProgress.step}/{catalogProgress.totalSteps}{catalogProgress.recordsLoaded ? `, ${catalogProgress.recordsLoaded} records` : ''})
+              <div style={{ height: 4, background: 'var(--border)', borderRadius: 2, marginTop: 3 }}>
+                <div style={{ height: 4, borderRadius: 2, background: '#2563eb', width: `${Math.round((catalogProgress.step / catalogProgress.totalSteps) * 100)}%` }} />
+              </div>
+            </div>
+          )}
+          {catalog?.lastCatalogError && <div role="alert" style={{ color: '#b91c1c', marginTop: 4 }}>Last offline-data refresh failed: {catalog.lastCatalogError.message}</div>}
+          {storageProblem && <div role="alert" data-testid="storage-problem" style={{ color: '#b91c1c', marginTop: 4 }}>{storageProblem}</div>}
+          {needsLogin && <div role="alert" style={{ color: '#b45309', marginTop: 4 }}>Your session has ended. Sign in again to upload the waiting transactions.</div>}
         </div>
 
         <div className="ptp-body">
           {loading ? (
             <div className="ptp-empty"><Loader2 size={18} className="ptp-spin" /> Loading…</div>
           ) : items.length === 0 ? (
-            <div className="ptp-empty">No offline sales bills yet.</div>
-          ) : (
-            items.map(item => (
-              <div key={item.client_txn_id} className="ptp-row">
+            <div className="ptp-empty">No offline transactions.</div>
+          ) : items.map(item => {
+            const d = describe(item), real = serverNumber(item)
+            return (
+              <div key={item.client_txn_id} className="ptp-row" data-testid="txn-row">
                 <div className="ptp-row-main">
                   <div className="ptp-row-top">
-                    <span className="ptp-ref">{item.temp_ref}</span>
-                    <StatusBadge item={item} />
+                    <span className="ptp-ref">{real ?? item.temp_ref}</span>
+                    <Badge item={item} />
                   </div>
                   <div className="ptp-row-meta">
-                    {itemCount(item)} item{itemCount(item) === 1 ? '' : 's'} · Rs. {estimateTotal(item).toFixed(2)} ·{' '}
-                    {new Date(item.created_at).toLocaleString()}
+                    {TYPE_LABEL[item.type] ?? item.type} · {new Date(item.created_at).toLocaleString()} · Rs. {amountOf(item).toFixed(2)}
+                    {item.summary?.party_name ? ` · ${item.summary.party_name}` : ''}
+                    {real ? ` · temp ref ${item.temp_ref}` : ''}
                   </div>
-                  {item.last_error && (
-                    <div className="ptp-row-error">{item.last_error}</div>
-                  )}
-                  {item.status === 'failed' && !isPermanentlyFailed(item) && item.next_retry_at && (
-                    <div className="ptp-row-retry-hint">
-                      Retrying automatically around {new Date(item.next_retry_at).toLocaleTimeString()}
-                    </div>
+                  {d.reason && <div className="ptp-row-error">{d.reason}</div>}
+                  {item.status === 'failed' && item.next_retry_at && (
+                    <div className="ptp-row-retry-hint">Retrying automatically around {new Date(item.next_retry_at).toLocaleTimeString()} (attempt {item.attempts ?? item.retry_count})</div>
                   )}
                 </div>
                 {item.status !== 'synced' && item.status !== 'syncing' && (
                   <div className="ptp-row-actions">
-                    <button
-                      type="button"
-                      className="ptp-btn-retry"
-                      onClick={() => handleRetry(item.client_txn_id)}
-                      disabled={!isOnline || busyId === item.client_txn_id}
-                      title={isOnline ? 'Retry now' : 'Reconnect to retry'}
-                    >
+                    <button type="button" className="ptp-btn-retry" onClick={() => void act(item.client_txn_id, () => retryTransaction(item.client_txn_id))}
+                      disabled={!isOnline || busyId === item.client_txn_id} title={isOnline ? 'Retry now' : 'Reconnect to retry'}>
                       <RefreshCw size={12} /> Retry
                     </button>
-                    {item.status === 'failed' && (
-                      <button
-                        type="button"
-                        className="ptp-btn-discard"
-                        onClick={() => handleDiscard(item.client_txn_id)}
-                        disabled={busyId === item.client_txn_id}
-                        title="Discard — will not be uploaded"
-                      >
+                    {(item.status === 'failed' || item.status === 'attention') && (
+                      <button type="button" className="ptp-btn-discard" disabled={busyId === item.client_txn_id} title="Discard — will not be uploaded"
+                        onClick={() => { if (window.confirm('Discard this transaction? It will NOT be uploaded — this cannot be undone.')) void act(item.client_txn_id, () => discardTransaction(item.client_txn_id)) }}>
                         <Trash2 size={12} />
                       </button>
                     )}
                   </div>
                 )}
               </div>
-            ))
-          )}
+            )
+          })}
         </div>
       </div>
     </div>,

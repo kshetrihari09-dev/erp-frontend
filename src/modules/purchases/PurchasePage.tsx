@@ -16,6 +16,12 @@
 import FiscalYearHint, { useFiscalYearCheck } from '@/components/forms/FiscalYearHint'
 import { DateRangeFilter } from '@/components/ui/DateRangePopup'
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { generateClientTxnId } from '@/offline/idGen'
+import { useOffline } from '@/offline/OfflineProvider'
+import { isNetworkError } from '@/offline/syncEngine'
+import { getAllProductsOffline, toProduct as toOfflineProduct } from '@/offline/productLookup'
+import { getOfflineSuppliers } from '@/offline/catalogSync'
+import useCompanyAuth from '@/store/authStore'
 import { useForm } from 'react-hook-form'
 import {
   FilePlus, List, Printer, ChevronDown, Plus, Truck, ScanLine, AlertTriangle,
@@ -342,10 +348,22 @@ export default function PurchasePage() {
     setCompanyDiscounts({}); setProductDiscounts({})
   }
 
+  // Offline-first reference data: online → the server lists as before; no connection (or the request cannot reach the server) →
+  // the per-company IndexedDB catalogue (offline/catalogSync.ts) so a purchase can still be entered and queued.
+  const { isOnline, enqueueOfflinePurchase } = useOffline()
+  const offlineCompanyId = useCompanyAuth(s => s.company?.id)
   useEffect(() => {
-    partiesAPI.suppliers({ limit: 500 }).then(r => setSuppliers(r.data.data || [])).catch(() => {})
-    productsAPI.list({ limit: 500 }).then(r => setProducts(r.data.data || [])).catch(() => {})
-  }, [])
+    const loadLocal = async () => {
+      if (!offlineCompanyId) return
+      try {
+        setSuppliers((await getOfflineSuppliers(offlineCompanyId)) as any)
+        setProducts((await getAllProductsOffline(offlineCompanyId)).map(toOfflineProduct))
+      } catch { /* nothing cached yet */ }
+    }
+    if (!isOnline) { void loadLocal(); return }
+    partiesAPI.suppliers({ limit: 500 }).then(r => setSuppliers(r.data.data || [])).catch(e => { if (isNetworkError(e)) void loadLocal() })
+    productsAPI.list({ limit: 500 }).then(r => setProducts(r.data.data || [])).catch(e => { if (isNetworkError(e)) void loadLocal() })
+  }, [isOnline, offlineCompanyId])
 
   const loadList = useCallback(async () => {
     setLoading(true)
@@ -404,29 +422,42 @@ export default function PurchasePage() {
     const { pctById } = computeItemDiscounts(
       rows, products, discountScope, invoiceDiscount, companyDiscounts, productDiscounts,
     )
+    // one idempotency key per submit (see SalesPage): the online attempt and the offline queue share it, so a lost response can never duplicate the bill
+    const payload = {
+      client_txn_id:    generateClientTxnId(),
+      party_id:         data.supplier_id || undefined,
+      date_ad:          data.date,
+      payment_mode:     data.payment_mode,
+      supplier_bill_no: data.supplier_bill_no || undefined,
+      notes:            data.notes || undefined,
+      // Links the purchase back to its Scan Purchase Bill session; the
+      // only thing that differs between manual and scanned purchases.
+      source_scan_id:   sourceScanId || undefined,
+      items: validRows.map(r => ({
+        product_id:   r.product_id,
+        product_name: r.product_name,
+        batch_no:     r.batch_no  || undefined,
+        expiry:       r.expiry    || undefined,
+        qty:          Number(r.qty),
+        bonus:        Number(r.bonus)   || 0,
+        rate:         Number(r.rate),
+        cc_pct:       Number(r.cc_pct)  || 0,
+        discount_pct: pctById[r._id] || 0,
+        amount:       r.amount,
+      })),
+    }
+    // Offline (no connection / server unreachable): queue the bill durably in IndexedDB. The server still validates and posts it
+    // (stock-in, accounting, fiscal-year rules) when it syncs — the bill is NOT posted until then.
+    const queueOffline = async () => {
+      const supplierName = suppliers.find(s => s.id === data.supplier_id)?.name
+      const total = validRows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0)
+      const txn = await enqueueOfflinePurchase(payload as any, { amount: total, party_name: supplierName, doc_date: data.date })
+      setFlash({ type: 'success', info: { voucherLabel: 'Offline Ref (Pending Sync — not yet posted)', voucherNo: txn.temp_ref, partyLabel: 'Supplier', partyName: supplierName, grandTotal: total } })
+      resetAfterSave()
+    }
     try {
-      const res = await purchasesAPI.create({
-        party_id:         data.supplier_id || undefined,
-        date_ad:          data.date,
-        payment_mode:     data.payment_mode,
-        supplier_bill_no: data.supplier_bill_no || undefined,
-        notes:            data.notes || undefined,
-        // Links the purchase back to its Scan Purchase Bill session; the
-        // only thing that differs between manual and scanned purchases.
-        source_scan_id:   sourceScanId || undefined,
-        items: validRows.map(r => ({
-          product_id:   r.product_id,
-          product_name: r.product_name,
-          batch_no:     r.batch_no  || undefined,
-          expiry:       r.expiry    || undefined,
-          qty:          Number(r.qty),
-          bonus:        Number(r.bonus)   || 0,
-          rate:         Number(r.rate),
-          cc_pct:       Number(r.cc_pct)  || 0,
-          discount_pct: pctById[r._id] || 0,
-          amount:       r.amount,
-        })),
-      })
+      if (!isOnline) { await queueOffline(); return }
+      const res = await purchasesAPI.create(payload)
       const saved = res.data.data
       const supplierName = suppliers.find(s => s.id === data.supplier_id)?.name
       // Prefer the server's saved items (carrying the applied discount_pct /
@@ -448,7 +479,11 @@ export default function PurchasePage() {
         },
       })
       resetAfterSave()
-    } catch (e: any) { setFlash({ type: 'danger', msg: e.message }) }
+    } catch (e: any) {
+      // the request never reached the server (connection dropped mid-submit): not a rejection — keep the bill in the offline queue
+      if (isNetworkError(e)) { try { await queueOffline() } catch (qe: any) { setFlash({ type: 'danger', msg: `Could not save purchase: ${qe.message}` }) } }
+      else setFlash({ type: 'danger', msg: e.message })
+    }
     finally { setSaving(false) }
   })
 
