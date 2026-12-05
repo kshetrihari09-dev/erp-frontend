@@ -34,7 +34,11 @@ function fmtDue(iso: string) {
   return `${d.toLocaleDateString([], { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' })}, ${time}`
 }
 
-export default function ReminderCard({ reminder, onEdit }: { reminder: any; onEdit: () => void }) {
+export default function ReminderCard({ reminder, onEdit, selected, onSelectChange }: {
+  reminder: any; onEdit: () => void
+  /** Multi-select: pass both to show the checkbox (omit them and the card looks exactly as before). */
+  selected?: boolean; onSelectChange?: (checked: boolean) => void
+}) {
   const complete = useCompleteReminder()
   const reopen   = useReopenReminder()
   const snooze   = useSnoozeReminder()
@@ -60,8 +64,18 @@ export default function ReminderCard({ reminder, onEdit }: { reminder: any; onEd
 
   return (
     <div className={`flex items-start gap-3 p-3.5 rounded-xl border transition-colors ${
-      reminder.is_overdue ? 'border-red-200 bg-red-50/40 dark:bg-red-950/10' : 'border-[var(--border)] bg-[var(--surface)]'
+      selected ? 'border-brand bg-brand/5'
+      : reminder.is_overdue ? 'border-red-200 bg-red-50/40 dark:bg-red-950/10' : 'border-[var(--border)] bg-[var(--surface)]'
     }`}>
+      {onSelectChange && (
+        // the label makes the whole 32px square tappable on a phone, not just the 16px box
+        <label className="-m-1 flex h-8 w-8 flex-shrink-0 cursor-pointer items-center justify-center">
+          <input
+            type="checkbox" checked={!!selected} onChange={e => onSelectChange(e.target.checked)}
+            aria-label={`Select ${reminder.title}`} className="h-4 w-4 cursor-pointer accent-[var(--brand)]"
+          />
+        </label>
+      )}
       <span className="mt-1 text-sm leading-none flex-shrink-0" title={`${reminder.priority} priority`}>
         {PRIORITY_LABEL[reminder.priority] || '⚪'}
       </span>

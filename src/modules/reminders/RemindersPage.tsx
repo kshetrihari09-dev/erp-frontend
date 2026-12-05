@@ -11,10 +11,11 @@
  * how the rest of this app's newer pages (Credit Risk, Purchase
  * Suggestions) already handle responsiveness with plain flex/grid.
  */
-import { useState } from 'react'
-import { Bell, Plus } from 'lucide-react'
-import { Tabs, Button, SearchInput, Select, Empty, SkeletonRows, Pagination } from '@/components/ui'
-import { useReminders, useReminderCounts, useReminderTypes, useReminderAssignableUsers } from '@/hooks/useQuery'
+import { useEffect, useRef, useState } from 'react'
+import { Bell, Plus, Trash2, X } from 'lucide-react'
+import { Tabs, Button, SearchInput, Select, Empty, SkeletonRows, Pagination, ConfirmDialog } from '@/components/ui'
+import { useReminders, useReminderCounts, useReminderTypes, useReminderAssignableUsers, useBulkDeleteReminders } from '@/hooks/useQuery'
+import { Z } from '@/styles/zIndex'
 import ReminderCard from './ReminderCard'
 import ReminderFormModal from './ReminderFormModal'
 
@@ -45,6 +46,39 @@ export default function RemindersPage() {
 
   const reminders = data?.data || []
   const pagination = data?.pagination as any
+
+  // ── Multi-select ──────────────────────────────────────────────────────────
+  // Ids stay selected while paging (so a bulk delete can span pages) but are dropped whenever the tab or a filter
+  // changes: a selection must always be about reminders the user can currently see in the list they are looking at.
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const bulkDelete = useBulkDeleteReminders()
+  useEffect(() => { setSelected(new Set()) }, [bucket, search, priority, typeFilter, assignee])
+
+  const pageIds: string[] = reminders.map((r: any) => r.id)
+  const pageSelected = pageIds.filter(id => selected.has(id)).length
+  const allOnPage = pageIds.length > 0 && pageSelected === pageIds.length
+  const selectAllRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (selectAllRef.current) selectAllRef.current.indeterminate = pageSelected > 0 && !allOnPage }, [pageSelected, allOnPage])
+
+  function toggleOne(id: string, on: boolean) {
+    setSelected(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next })
+  }
+  function toggleAllOnPage(on: boolean) {
+    setSelected(prev => { const next = new Set(prev); for (const id of pageIds) { if (on) next.add(id); else next.delete(id) } return next })
+  }
+  function deleteSelected() {
+    const ids = [...selected]                                  // exactly what the dialog showed
+    bulkDelete.mutate(ids, {
+      // keep selected only what could not be deleted, so "try again" is one click
+      onSuccess: res => setSelected(new Set(res.failed.map(f => f.id))),
+    })
+  }
+
+  // deleting the last reminder on the last page leaves an empty page → step back to the last page that exists
+  useEffect(() => {
+    if (pagination?.totalPages && page > pagination.totalPages) setPage(Math.max(1, pagination.totalPages))
+  }, [pagination?.totalPages, page])
 
   function openCreate() { setEditing(null); setFormOpen(true) }
   function openEdit(r: any) { setEditing(r); setFormOpen(true) }
@@ -127,9 +161,49 @@ export default function RemindersPage() {
             }
           />
         ) : (
-          reminders.map((r: any) => <ReminderCard key={r.id} reminder={r} onEdit={() => openEdit(r)} />)
+          <>
+            <label className="flex w-fit cursor-pointer items-center gap-2.5 px-1 py-1 text-xs font-semibold text-[var(--text-3)]">
+              <input
+                ref={selectAllRef} type="checkbox" checked={allOnPage} onChange={e => toggleAllOnPage(e.target.checked)}
+                aria-label="Select all reminders" className="h-4 w-4 cursor-pointer accent-[var(--brand)]"
+              />
+              Select all
+            </label>
+            {reminders.map((r: any) => (
+              <ReminderCard
+                key={r.id} reminder={r} onEdit={() => openEdit(r)}
+                selected={selected.has(r.id)} onSelectChange={on => toggleOne(r.id, on)}
+              />
+            ))}
+          </>
         )}
       </div>
+
+      {/* Bulk actions — only while something is selected; sticks to the bottom so it stays reachable on a long list / phone */}
+      {selected.size > 0 && (
+        <div
+          role="region" aria-label="Bulk actions"
+          className="sticky bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand bg-[var(--surface)] px-3.5 py-2.5 shadow-lg"
+          style={{ zIndex: Z.sticky }}
+        >
+          <span className="text-sm font-semibold text-[var(--text)]" aria-live="polite">{selected.size} selected</span>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" icon={<X size={14} />} onClick={() => setSelected(new Set())} disabled={bulkDelete.isPending}>
+              Clear selection
+            </Button>
+            <Button variant="danger" size="sm" icon={<Trash2 size={14} />} onClick={() => setConfirmOpen(true)} disabled={bulkDelete.isPending}>
+              Delete Selected
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmOpen} onClose={() => setConfirmOpen(false)} onConfirm={deleteSelected} danger
+        title={`Delete ${selected.size} reminder${selected.size === 1 ? '' : 's'}?`}
+        message={`Are you sure you want to delete the selected reminders? ${selected.size} reminder${selected.size === 1 ? '' : 's'} will be permanently deleted. This cannot be undone.`}
+        confirmLabel={`Delete ${selected.size}`}
+      />
 
       {reminders.length > 0 && pagination && (
         <Pagination page={pagination.page} total={pagination.total} limit={pagination.limit} onChange={setPage} />

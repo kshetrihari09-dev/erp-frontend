@@ -567,6 +567,9 @@ export const remindersAPI = {
   create:  (data: Record<string, unknown>) => http.post<ApiResponse<any>>('/reminders', data),
   update:  (id: string, data: Record<string, unknown>) => http.patch<ApiResponse<any>>(`/reminders/${id}`, data),
   delete:  (id: string) => http.delete(`/reminders/${id}`),
+  /** Multi-select delete. Each id is checked server-side (this company, may manage it); the response says what was and was not deleted. */
+  bulkDelete: (ids: string[]) =>
+    http.post<{ success: boolean; message: string; deleted_count: number; deleted_ids: string[]; failed: { id: string; reason: 'not_found' | 'forbidden' }[] }>('/reminders/bulk-delete', { ids }),
   complete: (id: string) => http.post<ApiResponse<any>>(`/reminders/${id}/complete`),
   reopen:   (id: string) => http.post<ApiResponse<any>>(`/reminders/${id}/reopen`),
   snooze:  (id: string, body: { preset?: string; snoozed_until?: string; timezone?: string }) =>

@@ -734,6 +734,24 @@ export function useDeleteReminder() {
   })
 }
 
+/** Delete several reminders at once. The list and counts are always refreshed, even after a partial result. */
+export function useBulkDeleteReminders() {
+  const invalidate = useInvalidateReminders()
+  const { success, error, warning } = useUIStore()
+  return useMutation({
+    mutationFn: (ids: string[]) => remindersAPI.bulkDelete(ids).then(r => r.data),
+    onSuccess: (res) => {
+      invalidate()
+      const n = res.deleted_count, m = res.failed.length
+      const noun = (k: number) => `${k} reminder${k === 1 ? '' : 's'}`
+      if (n > 0 && m === 0) success(`${noun(n)} deleted`)
+      else if (n > 0) warning(`${noun(n)} deleted`, `${noun(m)} could not be deleted — you may not have permission, or they were already removed.`)
+      else error('No reminders were deleted', 'You may not have permission to delete them, or they were already removed.')
+    },
+    onError: (e: { message: string }) => error('Could not delete reminders', e.message),
+  })
+}
+
 export function useCompleteReminder() {
   const invalidate = useInvalidateReminders()
   const { success, error } = useUIStore()
