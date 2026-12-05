@@ -202,12 +202,21 @@ export default function BarcodeScannerView({
           </div>
           <p className="text-white font-bold text-lg mb-2">Scanner error</p>
           <p className="text-slate-400 text-sm leading-relaxed mb-6 max-w-xs">{error}</p>
-          <button
-            onClick={onRetryPermission}
-            className="flex items-center justify-center gap-2 px-5 py-3 bg-blue-600 text-white rounded-xl font-semibold text-sm"
-          >
-            <RotateCcw size={14} /> Try Again
-          </button>
+          <div className="flex flex-col gap-2.5 w-full max-w-[240px]">
+            <button
+              onClick={onRetryPermission}
+              className="flex items-center justify-center gap-2 px-5 py-3 bg-blue-600 text-white rounded-xl font-semibold text-sm"
+            >
+              <RotateCcw size={14} /> Try Again
+            </button>
+            <button
+              onClick={onClose}
+              aria-label="Close scanner"
+              className="flex items-center justify-center gap-2 px-5 py-2.5 text-slate-400 text-xs font-medium"
+            >
+              Close
+            </button>
+          </div>
         </div>
       )}
 
