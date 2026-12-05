@@ -407,6 +407,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                       onSelect={batch => handleBatchSelect(idx, batch)}
                       onTextChange={text => handleBatchText(idx, text)}
                       mode={mode}
+                      pickKey={row._id}
                       autoSelectSingle={!!row._scanned}
                       onAutoResolved={row._scanned ? () => onBarcodeRowResolved?.(idx) : undefined}
                       showHistory={mode === 'sale' && showProductHistory}

@@ -503,6 +503,16 @@ export default function SalesPage() {
 
   useEffect(() => { if (tab === 'list') loadList() }, [tab, loadList])
 
+  // Leaving the New Sale tab closes every popup that belongs to it. Only popup visibility is reset here — the invoice
+  // rows, customer, payment and discount entries are untouched, so unsaved billing data survives the round trip.
+  // (The batch / product-history popups live inside the form and are unmounted with it; see BatchSelect's `handledPick`
+  // for why they must not re-open when the form comes back.)
+  useEffect(() => {
+    if (tab === 'new') return
+    setSheetRowId(null); setDiscountModalOpen(false); setConfirmPost(false); setShowNewCustomer(false)
+    setNotFoundCode(null); setAccountMismatchMsg(null)
+  }, [tab])
+
   useEffect(() => {
     if (!detailId) { setDetail(null); return }
     salesAPI.get(detailId).then(r => setDetail(r.data.data)).catch(() => setDetail(null))
@@ -1275,6 +1285,7 @@ export default function SalesPage() {
                         expiry:   batch.expiry_date || batch.expiry || '',
                       })}
                       hideTrigger
+                      pickKey={row._id}
                       // Same barcode/QR-scanned-row behavior the desktop table has: a
                       // scanned/searched product with exactly one batch is auto-selected.
                       // `_scanned` is set by handleProductSelected for the main search

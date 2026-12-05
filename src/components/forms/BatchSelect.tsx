@@ -105,6 +105,9 @@ interface Props {
    *  rows (`autoSelectSingle`), phone tap-to-select, and Purchase mode. Default false: every
    *  other caller behaves exactly as before. */
   showHistory?: boolean
+  /** Sale mode: this row's stable id. Lets BatchSelect tell "a product was just picked" from "this row came back after
+   *  the form was unmounted and re-mounted" — see `handledPick`. */
+  pickKey?: string | number
   /** Customer selected on the invoice; the history window shows only this party's sales.
    *  No party → the window is skipped. */
   historyPartyId?: string
@@ -148,9 +151,23 @@ function isRootVisible(el: HTMLElement | null): boolean {
   return el.offsetParent !== null
 }
 
+/** Which product's batch pick has ALREADY been started for each invoice row (row id → product id).
+ *
+ *  Why this exists: the Sales page unmounts the whole invoice form when you switch to the Sales List tab, but keeps the
+ *  invoice rows (that is what keeps unsaved billing data intact). Coming back re-mounts every row's BatchSelect with a
+ *  brand-new `processedRef`, so — without this memory — every product already on the invoice looked like a product
+ *  that had JUST been picked, and the Product History and Batch popups opened by themselves, even for rows whose
+ *  batch was long since chosen. A row that is re-mounted with the same product it was last handled for is restored
+ *  state, not a new pick.
+ *
+ *  Module-level on purpose: component state is exactly what is lost on unmount. Row ids are unique for the session
+ *  (one shared counter in InvoiceRowsTable), the entry is dropped when the row's product is cleared, and it holds
+ *  one short string per row. Callers that pass no `pickKey` (none in the Sales/Purchase flows) behave as before. */
+const handledPick = new Map<string | number, string>()
+
 export default function BatchSelect({
   productId, productName, value, onSelect, onTextChange, className, tabIndex, mode = 'sale',
-  autoSelectSingle, onAutoResolved, hideTrigger, tapToSelect, onNoBatches, showHistory, historyPartyId,
+  autoSelectSingle, onAutoResolved, hideTrigger, tapToSelect, onNoBatches, showHistory, historyPartyId, pickKey,
 }: Props) {
   const { batches, loading } = useProductBatches(productId)
 
@@ -191,9 +208,17 @@ export default function BatchSelect({
   /* ── Sale: auto-open the popup the moment a product resolves batches ───── */
   useEffect(() => {
     if (mode !== 'sale') return
-    if (!productId) { processedRef.current = undefined; setHistoryOpen(false); return }   // product cleared → drop the history window
-    if (loading) return
+    if (!productId) {                                  // product cleared → drop the history window, forget the row's pick
+      processedRef.current = undefined
+      if (pickKey != null) handledPick.delete(pickKey)
+      setHistoryOpen(false)
+      return
+    }
     if (processedRef.current === productId) return
+    // This row was already handled for this very product before it was re-mounted (e.g. back from the Sales List tab):
+    // restored state — never a reason to open a popup.
+    if (pickKey != null && handledPick.get(pickKey) === productId) { processedRef.current = productId; return }
+    if (loading) return
 
     // This row exists twice in the DOM at once — this instance (desktop
     // table row or mobile card, whichever CSS is currently hiding) isn't
@@ -206,6 +231,9 @@ export default function BatchSelect({
     if (!isRootVisible(rootRef.current)) return
 
     processedRef.current = productId
+    if (pickKey != null) handledPick.set(pickKey, productId)
+    // A batch is already chosen for this row: nothing to pick, so nothing to open.
+    if (value) return
 
     // Scanned rows with exactly one batch: select it immediately, no
     // popup — see the `autoSelectSingle` doc comment above. Every other
@@ -228,7 +256,7 @@ export default function BatchSelect({
     } else {
       onNoBatches?.()
     }
-  }, [mode, productId, loading, saleBatches, autoSelectSingle]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, productId, loading, saleBatches, autoSelectSingle, pickKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── Purchase: freely-typeable batch number + optional "browse existing" ── */
   if (mode === 'purchase') {
