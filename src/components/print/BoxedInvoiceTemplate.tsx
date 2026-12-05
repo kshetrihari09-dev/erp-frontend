@@ -19,6 +19,7 @@ import { adToBS } from '@/utils/nepaliDate'
 import { amountInWords } from '@/utils/amountInWords'
 import { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
 import type { PrintData } from './InvoiceTemplate'
+import { saleBalancesOf, formatBalanceRs } from './saleBalances'
 
 const SERIF = "'Times New Roman', Times, serif"
 const SANS  = "Arial, Helvetica, sans-serif"
@@ -56,6 +57,7 @@ interface Props {
 const BoxedInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = DEFAULT_TPL }, ref) => {
   const co    = data.company as any
   const x     = data.extra || {}
+  const balances = saleBalancesOf(data)
   const items = data.items || []
 
   const bs       = data.dateBS || adToBS(data.date)
@@ -175,9 +177,17 @@ const BoxedInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = DE
           <tr>
             <td style={{ verticalAlign: 'top', padding: '4px 6px', height: 170, position: 'relative' }}>
               {tpl.showNotes && <div style={{ fontWeight: 700 }}>Remarks : <span style={{ fontWeight: 400 }}>{data.narration || ''}</span></div>}
-              <div style={{ fontWeight: 700, position: 'absolute', left: 6, bottom: 4 }}>
-                Outstanding Balance : <span style={{ fontWeight: 400 }}>{x.outstanding != null ? fmt2(x.outstanding) : ''}</span>
-              </div>
+              {balances ? (
+                <div style={{ fontWeight: 700, position: 'absolute', left: 6, bottom: 4 }}>
+                  <div>Previous Balance : <span style={{ fontWeight: 400 }}>{formatBalanceRs(balances.previousBalance)}</span></div>
+                  <div>Current Balance : <span style={{ fontWeight: 400 }}>{formatBalanceRs(balances.currentBalance)}</span></div>
+                </div>
+              ) : (
+                // no customer balances on this document (walk-in, offline copy …): the layout's original blank line, untouched
+                <div style={{ fontWeight: 700, position: 'absolute', left: 6, bottom: 4 }}>
+                  Outstanding Balance : <span style={{ fontWeight: 400 }}>{x.outstanding != null ? fmt2(x.outstanding) : ''}</span>
+                </div>
+              )}
             </td>
             <td colSpan={1} style={{ verticalAlign: 'top', padding: 0, borderLeft: LINE }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>

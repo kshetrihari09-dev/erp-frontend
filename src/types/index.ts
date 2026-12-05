@@ -433,6 +433,9 @@ export interface Sale {
   round_off?:   number
   paid_amount:  number
   due_amount:   number
+  /** Customer's balance immediately before / after this invoice (customer invoices only) — from the server, see saleBalanceService. */
+  previous_balance?: number
+  current_balance?:  number
   notes?:       string
   status:       InvoiceStatus
   items?:       SaleItem[]

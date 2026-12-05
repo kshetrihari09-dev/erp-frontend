@@ -21,6 +21,7 @@ import { adToBS } from '@/utils/nepaliDate'
 import { amountInWords } from '@/utils/amountInWords'
 import useAuthStore from '@/store/authStore'
 import { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
+import { saleBalancesOf, formatBalanceRs } from './saleBalances'
 import type { PrintData } from './InvoiceTemplate'
 
 const fmt2 = (n: number | string | null | undefined) =>
@@ -58,6 +59,7 @@ const PharmaInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = D
   const total    = data.subtotal ?? items.reduce((s, it) => s + (Number(it.amount) || 0), 0)
   const discount = data.discountAmt ?? 0
   const rounding = data.roundOff ?? 0
+  const balances = saleBalancesOf(data)
   const payMode  = data.paymentMode ? data.paymentMode.charAt(0).toUpperCase() + data.paymentMode.slice(1) : ''
   const terms    = (tpl.footerText || '').split('\n').map(l => l.trim()).filter(Boolean)
   const accent   = '#000'
@@ -183,6 +185,12 @@ const PharmaInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = D
               <td style={{ ...totLabel, paddingTop: 3 }}>NET TOTAL</td>
               <td style={{ ...totVal, paddingTop: 3, borderTop: `1px solid ${accent}`, borderBottom: `3px double ${accent}` }}>{fmt2(data.netTotal)}</td>
             </tr>
+            {balances && (
+              <>
+                <tr><td style={{ ...totLabel, paddingTop: 5, whiteSpace: 'nowrap' }}>PREVIOUS BALANCE</td><td style={{ ...totVal, paddingTop: 5, whiteSpace: 'nowrap' }}>{formatBalanceRs(balances.previousBalance)}</td></tr>
+                <tr><td style={{ ...totLabel, whiteSpace: 'nowrap' }}>CURRENT BALANCE</td><td style={{ ...totVal, whiteSpace: 'nowrap' }}>{formatBalanceRs(balances.currentBalance)}</td></tr>
+              </>
+            )}
           </tbody>
         </table>
       </div>

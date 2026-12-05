@@ -135,10 +135,15 @@ interface Props {
    *  tapping the field still opens the keyboard normally either way. */
   autoFocus?: boolean
   className?: string
+  /** Opt-in (Retail Sale): a scanner can finish a code and press Enter while the PREVIOUS lookup is still in flight.
+   *  By default the field is disabled during a lookup, so those keystrokes vanish and the scan is lost. With
+   *  queueScans the field stays typeable, the code is cleared the instant Enter is pressed, and codes that arrive
+   *  while a lookup runs are resolved one after another, in the order they were scanned. Off = unchanged behaviour. */
+  queueScans?: boolean
 }
 
 const UnifiedProductInput = forwardRef<UnifiedProductInputHandle, Props>(function UnifiedProductInput({
-  context, onProductResolved, onNotFound, onAccountMismatch, placeholder, autoFocus, className,
+  context, onProductResolved, onNotFound, onAccountMismatch, placeholder, autoFocus, className, queueScans,
 }, ref) {
   const { isOnline } = useOffline()
   const companyId = useAuthStore(s => s.company?.id)
@@ -149,6 +154,8 @@ const UnifiedProductInput = forwardRef<UnifiedProductInputHandle, Props>(functio
   const [hl,      setHL]      = useState(0)
   const [loading, setLoading] = useState(false)
   const [busy,    setBusy]    = useState(false) // resolving a pick/barcode/scan
+  const busyRef    = useRef(false)               // same, readable synchronously (queueScans)
+  const pendingRef = useRef<string[]>([])         // codes scanned while a lookup was running (queueScans)
 
   const inputRef      = useRef<HTMLInputElement>(null)
   const listRef        = useRef<HTMLUListElement>(null)
@@ -257,7 +264,7 @@ const UnifiedProductInput = forwardRef<UnifiedProductInputHandle, Props>(functio
 
   function finish(product: Product) {
     onProductResolved(product)
-    setQuery('')
+    if (!queueScans) setQuery('')       // queueScans clears at submit time instead — a clear here would wipe the NEXT scan's keystrokes
     setResults([])
     setOpen(false)
     setHL(0)
@@ -278,6 +285,7 @@ const UnifiedProductInput = forwardRef<UnifiedProductInputHandle, Props>(functio
   async function resolveByCode(code: string, partial?: FuzzyResult) {
     const trimmed = code.trim()
     if (!trimmed) return
+    busyRef.current = true
     setBusy(true)
     try {
       if (!isOnline) {
@@ -310,11 +318,15 @@ const UnifiedProductInput = forwardRef<UnifiedProductInputHandle, Props>(functio
         onNotFound?.(trimmed)
       }
     } finally {
+      busyRef.current = false
       setBusy(false)
+      const next = pendingRef.current.shift()     // queueScans: the next code scanned during this lookup
+      if (next) void resolveByCode(next)
     }
   }
 
   function selectSuggestion(p: FuzzyResult) {
+    if (queueScans) { setQuery(''); if (busyRef.current) { pendingRef.current.push(p.item_code); return } }
     if (resultsOnlineRef.current) void resolveByCode(p.item_code, p)
     else finish(scannedToProduct(p as unknown as ScannedProduct)) // offline results are already full Products
   }
@@ -324,7 +336,15 @@ const UnifiedProductInput = forwardRef<UnifiedProductInputHandle, Props>(functio
   }
 
   function handleKey(e: KeyboardEvent<HTMLInputElement>) {
-    if (busy) { e.preventDefault(); return }
+    if (queueScans && (e.key === 'Enter' || e.key === 'Tab') && query.trim() && !(open && results[hl])) {
+      // a typed / scanned code: take it now, clear the field for the next scan, resolve it in order
+      e.preventDefault()
+      const code = query.trim()
+      setQuery(''); setResults([]); setOpen(false)
+      if (busyRef.current) pendingRef.current.push(code); else void resolveByCode(code)
+      return
+    }
+    if (busy && !queueScans) { e.preventDefault(); return }
     switch (e.key) {
       case 'ArrowDown':
         if (open && results.length) { e.preventDefault(); setHL(h => Math.min(h + 1, results.length - 1)) }
@@ -361,7 +381,7 @@ const UnifiedProductInput = forwardRef<UnifiedProductInputHandle, Props>(functio
           placeholder={placeholder ?? 'Scan barcode or search product by name, code or SKU…'}
           autoComplete="off"
           spellCheck={false}
-          disabled={busy}
+          disabled={busy && !queueScans}
           className="flex-1 min-w-0 text-sm bg-transparent outline-none placeholder:text-slate-400 disabled:opacity-60"
         />
         {(loading || busy) && <Loader2 size={13} className="text-slate-400 animate-spin flex-shrink-0" />}

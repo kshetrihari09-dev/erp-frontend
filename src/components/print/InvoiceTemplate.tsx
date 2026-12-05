@@ -16,6 +16,7 @@ import { formatDisplayDate } from '@/utils/dateSystem'
 import useUIStore from '@/store/uiStore'
 import type { Company } from '@/types'
 import { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
+import { saleBalancesOf, formatBalanceRs } from './saleBalances'
 import PharmaInvoiceTemplate from './PharmaInvoiceTemplate'
 import BoxedInvoiceTemplate from './BoxedInvoiceTemplate'
 import SoldToInvoiceTemplate from './SoldToInvoiceTemplate'
@@ -48,6 +49,10 @@ export interface PrintData {
   paidAmount?:  number
   dueAmount?:   number
   paymentMode?: string
+  /** Sales invoices with a customer: the customer's balance immediately before this invoice, and after it
+   *  (Previous + this invoice − paid). Supplied by the server and printed as given — see saleBalances.ts. */
+  previousBalance?: number
+  currentBalance?:  number
   company?:     Company | null
   /** Set only for a sale created by the offline sync queue that hasn't
    *  reached the server yet (see src/offline/) — voucherNo in that case
@@ -89,6 +94,7 @@ export interface PrintExtra {
   cases?:        string
   cnNo?:         string
   cnDate?:       string
+  /** @deprecated unused — invoices print `previousBalance` / `currentBalance` on PrintData instead. */
   outstanding?:  number
 }
 
@@ -143,6 +149,7 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
   const isThermal = size.startsWith('thermal')
   const co        = data.company
   const hasItems  = (data.items?.length ?? 0) > 0
+  const balances  = saleBalancesOf(data)        // Previous / Current Balance — customer sales invoices only
   const accent    = tpl.primaryColor || '#1d4ed8'
   const baseFontSize = isA4
     ? FONT_SIZES[tpl.fontSize]
@@ -466,6 +473,18 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
                 <td style={{ ...s.totalLabel, color: '#c00', fontWeight: 'bold' }}>Balance Due</td>
                 <td style={{ ...s.totalVal, color: '#c00', fontWeight: 'bold' }}>{fmt(data.dueAmount)}</td>
               </tr>
+            )}
+            {balances && (
+              <>
+                <tr>
+                  <td style={{ ...s.totalLabel, paddingTop: '6px', borderTop: '1px solid #bbbbbb', whiteSpace: 'nowrap' }}>Previous Balance</td>
+                  <td style={{ ...s.totalVal, paddingTop: '6px', borderTop: '1px solid #bbbbbb', whiteSpace: 'nowrap' }}>{formatBalanceRs(balances.previousBalance)}</td>
+                </tr>
+                <tr>
+                  <td style={{ ...s.totalLabel, fontWeight: 'bold', whiteSpace: 'nowrap' }}>Current Balance</td>
+                  <td style={{ ...s.totalVal, fontWeight: 'bold', whiteSpace: 'nowrap' }}>{formatBalanceRs(balances.currentBalance)}</td>
+                </tr>
+              </>
             )}
           </tbody>
         </table>

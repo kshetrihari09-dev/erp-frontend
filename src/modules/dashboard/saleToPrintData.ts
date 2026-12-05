@@ -12,6 +12,7 @@
  */
 import { derivePrintDiscount, grossItemAmount } from '@/components/forms/discount/discountUtils'
 import type { PrintData } from '@/components/print'
+import { balanceFieldsFromSale } from '@/components/print/saleBalances'
 
 export interface SaleToPrintOptions {
   /** Unit from the product master, for lines whose saved row has none. */
@@ -47,5 +48,6 @@ export function saleToPrintData(d: any, opts: SaleToPrintOptions = {}): PrintDat
     subtotal: grossSubtotal, discountAmt, ccAmount: Number(d.cc_amount || 0),
     roundOff: Number(d.round_off) || 0,
     netTotal: Number(d.net_total), paidAmount: Number(d.paid_amount), dueAmount: Number(d.due_amount),
+    ...balanceFieldsFromSale(d),     // Previous / Current Balance, stored by the server when the invoice was posted
   }
 }

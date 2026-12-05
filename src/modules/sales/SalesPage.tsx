@@ -59,6 +59,7 @@ import {
 } from '@/components/forms/discount/discountUtils'
 import { PrintPreviewModal } from '@/components/print'
 import type { PrintData } from '@/components/print'
+import { balanceFieldsFromSale } from '@/components/print/saleBalances'
 import AutoCloudBackup from '@/components/cloudStorage/AutoCloudBackup'
 import { PAYMENT_MODES, PATHS } from '@/constants'
 import type { Product, Party, Sale } from '@/types'
@@ -665,6 +666,7 @@ export default function SalesPage() {
           subtotal: grossSubtotal, discountAmt: printDiscount, ccAmount: saved.cc_amount,
           roundOff: Number(saved.round_off) || 0,
           netTotal: saved.net_total, paidAmount: saved.paid_amount, dueAmount: saved.due_amount,
+          ...balanceFieldsFromSale(saved),
         })
         // Success confirmation only fires here, after the backend has
         // actually confirmed the sale was saved (res.data.data above) —
@@ -1957,6 +1959,7 @@ export default function SalesPage() {
                                       subtotal: grossSubtotal, discountAmt, ccAmount: Number(d.cc_amount||0),
                                       roundOff: Number(d.round_off) || 0,
                                       netTotal: Number(d.net_total), paidAmount: Number(d.paid_amount), dueAmount: Number(d.due_amount),
+                                      ...balanceFieldsFromSale(d),
                                     })
                                   } catch (e: any) { error('Print failed', e.message) }
                                 }}
@@ -2057,6 +2060,7 @@ export default function SalesPage() {
                             subtotal: grossSubtotal, discountAmt, ccAmount: Number(d.cc_amount||0),
                             roundOff: Number(d.round_off) || 0,
                             netTotal: Number(d.net_total), paidAmount: Number(d.paid_amount), dueAmount: Number(d.due_amount),
+                            ...balanceFieldsFromSale(d),
                           })
                         } catch (e: any) { error('Print failed', e.message) }
                       }}
@@ -2109,6 +2113,7 @@ export default function SalesPage() {
                 items: printItems,
                 subtotal: grossSubtotal, discountAmt, ccAmount: Number(d.cc_amount||0),
                 netTotal: Number(d.net_total), paidAmount: Number(d.paid_amount), dueAmount: Number(d.due_amount),
+                ...balanceFieldsFromSale(d),
                 roundOff: Number(d.round_off) || 0,
               }), 50)
             }}

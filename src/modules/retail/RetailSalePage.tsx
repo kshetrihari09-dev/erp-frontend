@@ -17,7 +17,7 @@
  *    selection, customer, tax, discount, stock deduction, save and posting then
  *    run exactly as they always do.
  */
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Scissors, Trash2, AlertTriangle, ArrowRight, Undo2, ShoppingBasket, Pill, PackageOpen } from 'lucide-react'
 import UnifiedProductInput, { type UnifiedProductInputHandle } from '@/components/forms/UnifiedProductInput'
@@ -35,6 +35,7 @@ import IntactPackage from './IntactPackage'
 import { isShape, parseColors, parseBlisterColor, MIN_PACK, MAX_PACK, type ShapeName } from './blisterGeometry'
 import { PACKAGING_LABEL, isBulk, resolvePackaging, validPack, type PackagingType } from './packaging'
 import {
+  type BasketAction, type BasketState,
   BASKET_STORE_KEY, MAX_QTY, MAX_WHOLE_QTY, RETAIL_HANDOFF_KEY, basketReducer, defaultPricePerTablet, defaultUnitPrice, hasCustomPrice,
   isBulkUnit, isValidPrice, kindOf, lineId, lineTotal, overStock, parseBasket, parseUnitQty, serializeBasket, stockNeeded, toHandoff, totals,
   type BasketLine,
@@ -91,11 +92,20 @@ export default function RetailSalePage() {
   const [ambiguous, setAmbiguous] = useState<{ product: Product; reason: string } | null>(null)
   const [notFound, setNotFound] = useState<string | null>(null)
   // The basket is one reducer: every change is undoable, and it survives a page reload (this browser tab only).
-  const [bs, dispatch] = useReducer(basketReducer, undefined, () => {
+  // `bsRef` always holds the newest basket and every change goes through it synchronously, so scans that arrive faster
+  // than React re-renders each build on the previous one (a stale render-time copy would drop increments).
+  const [bs, setBs] = useState<BasketState>(() => {
     let lines: BasketLine[] = []
     try { lines = parseBasket(sessionStorage.getItem(BASKET_STORE_KEY)) } catch { /* storage unavailable: start empty */ }
     return { lines, past: [] as BasketLine[][] }
   })
+  const bsRef = useRef(bs)
+  /** Applies an action to the newest basket. Returns false when the reducer refused it (state unchanged). */
+  const dispatch = useCallback((a: BasketAction): boolean => {
+    const next = basketReducer(bsRef.current, a)
+    if (next === bsRef.current) return false
+    bsRef.current = next; setBs(next); return true
+  }, [])
   const lines = bs.lines
   const [priceText, setPriceText] = useState<Record<string, string>>({})
   const [hot, setHot] = useState(false)
@@ -111,28 +121,82 @@ export default function RetailSalePage() {
     const pack = Number(full.tablets_per_strip)
     if (type === 'blister' && !validPack(pack)) { setNeedsSetup(full); setAmbiguous(null); setLoaded(null); return }
     setNeedsSetup(null); setAmbiguous(null)
-    setLoaded({
+    const next: Loaded = {
       product: full, packaging: type, key: ++loadSeq.current,
       pack: type === 'blister' ? pack : 1,
       shape: isShape(full.tablet_shape) ? full.tablet_shape : 'round',
       colors: parseColors(full.tablet_colors),
       blisterColor: parseBlisterColor(full.blister_color),
-    })
+    }
+    loadedRef.current = next          // synchronously: the next queued scan must see this bench, not last render's
+    setLoaded(next)
     setHot(false); setDropQty('1')
     requestAnimationFrame(() => inputRef.current?.focusSilently())
   }, [])
 
   // A scanned/picked product → hydrate the full record (GET /products/:id returns every
   // column incl. the retail profile and current stock) → decide the packaging.
-  const handleProduct = useCallback(async (p: Product) => {
-    let full: Product = p
-    try { full = (await productsAPI.get(p.id)).data.data ?? p } catch { /* offline: use the scanned record */ }
+  //
+  // Scan behaviour (one rule for every scan, however fast they arrive):
+  //   • bottle / tube / box / vial / ampoule / sachet / piece → every scan adds 1 package to the basket
+  //   • blister → the first scan opens the cutting bench; each REPEAT scan (the bench already shows this product) adds 1
+  //     whole strip, so a cashier can still cut pieces after one scan
+  //   • Kg / Ltr → opens the bench; the measured quantity is typed
+  // A whole package that would exceed the stock on hand is refused with a message, not added.
+  const hydrated = useRef(new Map<string, { at: number; p: Promise<Product> }>())
+  const scanChain = useRef<Promise<void>>(Promise.resolve())
+
+  /** GET /products/:id once per product per few seconds, so a burst of identical scans shares one request. */
+  const hydrate = useCallback((p: Product): Promise<Product> => {
+    const hit = hydrated.current.get(String(p.id))
+    if (hit && Date.now() - hit.at < 5000) return hit.p
+    const pr = (async () => {
+      try { return (await productsAPI.get(p.id)).data.data ?? p } catch { return p }      // offline: use the scanned record
+    })()
+    hydrated.current.set(String(p.id), { at: Date.now(), p: pr })
+    return pr
+  }, [])
+
+  /** Adds exactly one whole package (one strip for a blister). Refuses — with a message — when the stock cannot cover it. */
+  const addWholePackage = useCallback((full: Product, type: PackagingType) => {
+    const stock = Number(full.current_stock)
+    if (Number.isFinite(stock) && stockNeeded(bsRef.current.lines, full.id) + 1 > stock + 1e-9) {
+      playErrorBeep()
+      toastError('Not enough stock', `${full.name}: only ${+stock.toFixed(3)} ${full.unit || PACKAGING_LABEL[type]} in stock, and ${+stockNeeded(bsRef.current.lines, full.id).toFixed(3)} already in the basket.`)
+      return
+    }
+    const ok = type === 'blister'
+      ? dispatch({ type: 'addTablets', product: full, pack: Number(full.tablets_per_strip), tablets: Number(full.tablets_per_strip) })
+      : dispatch({ type: 'addUnit', product: full, qty: 1 })
+    if (ok) playSuccessBeep()
+  }, [dispatch, toastError])
+
+  const applyScanned = useCallback((full: Product) => {
     const res = resolvePackaging(full)
-    if (res.status === 'ok') { playSuccessBeep(); openBench(full, res.type); return }
-    playErrorBeep(); setLoaded(null)
+    if (res.status === 'ok') {
+      const cur = loadedRef.current
+      const repeat = !!cur && cur.product.id === full.id && cur.packaging === res.type     // this product is already on the bench
+      if (res.type === 'blister') {
+        if (repeat) addWholePackage(full, 'blister')
+        else { playSuccessBeep(); openBench(full, 'blister') }
+      } else if (isBulk(res.type)) {
+        playSuccessBeep(); openBench(full, res.type)
+      } else {
+        if (!repeat) openBench(full, res.type)
+        addWholePackage(full, res.type)
+      }
+      return
+    }
+    playErrorBeep(); loadedRef.current = null; setLoaded(null)
     if (res.status === 'needs-setup') { setAmbiguous(null); setNeedsSetup(full) }
     else { setNeedsSetup(null); setAmbiguous({ product: full, reason: res.reason }) }
-  }, [openBench])
+  }, [openBench, addWholePackage])
+
+  // Lookups run in parallel, but results are APPLIED strictly in scan order — a slow reply can never overtake a later scan.
+  const handleProduct = useCallback((p: Product) => {
+    const pr = hydrate(p)
+    scanChain.current = scanChain.current.then(async () => { applyScanned(await pr) }).catch(() => { /* keep the chain alive */ })
+  }, [hydrate, applyScanned])
 
   const handleNotFound = useCallback((code: string) => { playErrorBeep(); setNotFound(code) }, [])
 
@@ -218,7 +282,7 @@ export default function RetailSalePage() {
         {/* ── search + cutting workspace ─────────────────────────────── */}
         <section className={card}>
           <UnifiedProductInput
-            ref={inputRef} context="sales" autoFocus
+            ref={inputRef} context="sales" autoFocus queueScans
             onProductResolved={handleProduct} onNotFound={handleNotFound}
             onAccountMismatch={msg => { playErrorBeep(); toastError('QR code not valid here', msg) }}
             placeholder="Search or scan a medicine…"

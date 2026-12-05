@@ -20,6 +20,7 @@ import { amountInWords } from '@/utils/amountInWords'
 import useAuthStore from '@/store/authStore'
 import { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
 import type { PrintData } from './InvoiceTemplate'
+import { saleBalancesOf, formatBalanceRs } from './saleBalances'
 
 const SANS  = "Arial, Helvetica, sans-serif"
 const SERIF = "'Times New Roman', Times, serif"
@@ -50,6 +51,7 @@ const SoldToInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = D
   const sessionUser = useAuthStore(s => s.user?.name)
   const co    = data.company as any
   const x     = data.extra || {}
+  const balances = saleBalancesOf(data)
   const items = data.items || []
   const bs    = data.dateBS || adToBS(data.date)
   const now   = new Date()
@@ -196,6 +198,15 @@ const SoldToInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = D
         </div>
         <div style={{ flex: '1 1 28%', paddingTop: 22 }}>{sumRow('Net Amount', fmt2(data.netTotal), true)}</div>
       </div>
+      {balances && (
+        <div style={{ display: 'flex', border: GREY, borderTop: 'none' }}>
+          <div style={{ flex: '1 1 72%', borderRight: GREY }} />
+          <div style={{ flex: '1 1 28%', padding: '4px 0' }}>
+            {sumRow('Previous Balance', formatBalanceRs(balances.previousBalance))}
+            {sumRow('Current Balance', formatBalanceRs(balances.currentBalance))}
+          </div>
+        </div>
+      )}
 
       {/* Signatures */}
       {tpl.showSignature && (

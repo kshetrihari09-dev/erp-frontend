@@ -21,6 +21,7 @@ import { adToBS } from '@/utils/nepaliDate'
 import { amountInWords } from '@/utils/amountInWords'
 import { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
 import type { PrintData } from './InvoiceTemplate'
+import { saleBalancesOf, formatBalanceRs } from './saleBalances'
 
 const SANS  = "Arial, Helvetica, sans-serif"
 const SERIF = "Georgia, 'Times New Roman', Times, serif"
@@ -68,6 +69,7 @@ interface Props { data: PrintData; copyLabel?: string; tpl?: TemplateConfig }
 const CommercialInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl = DEFAULT_TPL }, ref) => {
   const co    = data.company as any
   const x     = data.extra || {}
+  const balances = saleBalancesOf(data)
   const items = data.items || []
   const bs    = data.dateBS || adToBS(data.date)
   const total = data.subtotal ?? items.reduce((s, it) => s + (Number(it.amount) || 0), 0)
@@ -213,8 +215,18 @@ const CommercialInvoiceTemplate = forwardRef<HTMLDivElement, Props>(({ data, tpl
 
       {/* Balances + amount in words */}
       <div style={{ borderTop: LINE, padding: '6px 10px', fontFamily: SANS, fontSize: '12.5px', lineHeight: 1.75 }}>
-        <div>Previous Balance Rs. <span style={{ fontFamily: MONO, fontWeight: 700 }}>{x.outstanding != null ? money(x.outstanding) : ''}</span></div>
-        <div>Total Present Balance Rs.</div>
+        {balances ? (
+          <>
+            <div>Previous Balance: <span style={{ fontFamily: MONO, fontWeight: 700 }}>{formatBalanceRs(balances.previousBalance)}</span></div>
+            <div>Current Balance: <span style={{ fontFamily: MONO, fontWeight: 700 }}>{formatBalanceRs(balances.currentBalance)}</span></div>
+          </>
+        ) : (
+          // no customer balances on this document (walk-in, offline copy …): the layout's original blank lines, untouched
+          <>
+            <div>Previous Balance Rs. <span style={{ fontFamily: MONO, fontWeight: 700 }}>{x.outstanding != null ? money(x.outstanding) : ''}</span></div>
+            <div>Total Present Balance Rs.</div>
+          </>
+        )}
         <div style={{ fontWeight: 700, marginTop: 2 }}>Rupees in words: <span style={{ fontWeight: 400 }}>Rs. {amountInWords(data.netTotal)} Only</span></div>
       </div>
 
