@@ -8563,3 +8563,27 @@ canvas{
 }
 
 .pma-subtotal { display: none; }   /* phone-only element; shown in the ≤767px block above */
+
+/* ════════════════════════════════════════════════════════════════════════════
+   SALES PAGE — INVOICE ITEMS: OWN SCROLL AREA ON DESKTOP / LAPTOP (≥1200px only)
+   ────────────────────────────────────────────────────────────────────────────
+   Until now the items table grew with every row and the WHOLE PAGE scrolled. To auto-scroll "the invoice container,
+   not the browser window" (hooks/useRowAutoScroll.ts), the container needs a height of its own: at the desktop/laptop
+   layout it is capped (about 7 rows on a 768px-tall screen, up to 13 on a tall monitor) and scrolls inside itself,
+   with the column headers pinned. Below 1200px (tablet, phone) none of this applies — those layouts are untouched.
+   ════════════════════════════════════════════════════════════════════════════ */
+@media (min-width: 1200px) {
+  /* InvoiceRowsTable renders its own `.pos-table-wrap` INSIDE the page's `.pos-table-wrap.pos-desktop-only` — the inner one
+     holds the <table>, so it is the element that scrolls (and the one useRowAutoScroll drives). */
+  .pos-theme.sales-two-step .pos-desktop-only .pos-table-wrap {
+    max-height: clamp(320px, calc(100vh - 380px), 680px);
+    overflow-y: auto;
+  }
+  .pos-theme.sales-two-step .pos-desktop-only .pos-table-wrap .pos-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--pdt-surface-2);                 /* opaque, so rows scroll UNDER the header instead of showing through */
+    box-shadow: inset 0 -1.5px 0 var(--pdt-border);   /* the header's bottom rule (border-collapse borders don't travel with sticky cells) */
+  }
+}

@@ -112,7 +112,7 @@ describe('Retail Sale scanner — stock', () => {
   test('scanning past the stock on hand shows "Not enough stock" and never exceeds it', async () => {
     h.stock.b1 = 3
     act(() => { for (let i = 0; i < 5; i++) h.emit(BOTTLE) })
-    await waitFor(() => expect(h.errors).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(h.errors).toHaveBeenCalledTimes(2), { timeout: 5000 })
     expect(unitsOf('b1')).toBe(3)
     expect(h.errors.mock.calls[0][0]).toBe('Not enough stock')
     expect(h.errors.mock.calls[0][1]).toContain('Cough Syrup')

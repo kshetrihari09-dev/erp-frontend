@@ -1235,6 +1235,7 @@ export default function SalesPage() {
                 flashRowId={flashRowId}
                 showProductHistory
                 historyPartyId={customerId || undefined}
+                autoScrollToSelected
               />
             </div>
 

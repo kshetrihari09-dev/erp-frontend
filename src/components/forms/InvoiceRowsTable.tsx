@@ -10,6 +10,7 @@
  */
 
 import { useRef, forwardRef, useImperativeHandle } from 'react'
+import { useRowAutoScroll } from '@/hooks/useRowAutoScroll'
 import { Plus, Trash2 } from 'lucide-react'
 import { fmt, calcRowAmount, productCcPct } from '@/utils'
 import type { Product } from '@/types'
@@ -105,6 +106,10 @@ interface Props {
   showProductHistory?: boolean
   /** Customer selected on the Sales page — scopes the Product History window to that party. */
   historyPartyId?: string
+  /** Sales page only: after a product is picked / scanned / re-selected, scroll THIS table's container (never the window) so
+   *  that row is fully visible — on the desktop/laptop layout (≥1200px) only. Default false: Purchase / Receive and every
+   *  phone/tablet layout behave exactly as before. See hooks/useRowAutoScroll.ts. */
+  autoScrollToSelected?: boolean
 }
 
 /* ── Component ───────────────────────────────────────────────────────────── */
@@ -113,9 +118,11 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
   rows, products, onChange, onProductsChange,
   showBonus = true, showCC = true, showDiscount = false,
   showExpiry = true, showBatch = true, mode = 'sale',
-  onBarcodeRowResolved, flashRowId, showProductHistory = false, historyPartyId,
+  onBarcodeRowResolved, flashRowId, showProductHistory = false, historyPartyId, autoScrollToSelected = false,
 }, ref) {
   const firstRowRef = useRef<boolean>(true)
+  const wrapRef = useRef<HTMLDivElement>(null)      // the scroll container (.pos-table-wrap)
+  useRowAutoScroll({ enabled: autoScrollToSelected, containerRef: wrapRef, rows, flashRowId })
   const rowElsRef = useRef<Map<number, HTMLTableRowElement>>(new Map())
   const pscRefsRef = useRef<Map<number, ProductSearchCellHandle>>(new Map())
 
@@ -355,7 +362,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
   /* ── JSX ─────────────────────────────────────────────────────────────── */
   return (
     <div>
-      <div className="pos-table-wrap">
+      <div className="pos-table-wrap" ref={wrapRef}>
         <table className="pos-table">
           <thead>
             <tr>
@@ -377,6 +384,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
             {rows.map((row, idx) => (
               <tr
                 key={row._id}
+                data-row-id={row._id}
                 ref={el => { if (el) rowElsRef.current.set(idx, el); else rowElsRef.current.delete(idx) }}
                 onKeyDown={e => handleRowKeyDown(e, idx)}
                 style={row._id === flashRowId
