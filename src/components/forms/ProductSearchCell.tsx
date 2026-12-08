@@ -147,7 +147,7 @@ const ProductSearchCell = forwardRef<ProductSearchCellHandle, Props>(function Pr
   // Computed on open (and kept in sync on scroll/resize) from the trigger's
   // real getBoundingClientRect(), since the dropdown is portaled straight
   // to document.body — see the root-cause note above openDropdown().
-  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number; width: number } | null>(null)
+  const [dropdownPos, setDropdownPos] = useState<{ top?: number; bottom?: number; left: number; width: number; maxHeight?: number } | null>(null)
 
   const inputRef     = useRef<HTMLInputElement>(null)
   const triggerRef   = useRef<HTMLButtonElement>(null) // the closed-state button (the input below only exists while open)
@@ -297,7 +297,23 @@ const ProductSearchCell = forwardRef<ProductSearchCellHandle, Props>(function Pr
     const el = containerRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
-    setDropdownPos({ top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 280) })
+    const width = Math.max(rect.width, 280)
+    // Phones (<768px): unchanged — their CSS already caps the list at 50vh and they have their own flow.
+    if (window.innerWidth < 768) { setDropdownPos({ top: rect.bottom + 4, left: rect.left, width }); return }
+
+    // Tablet / desktop: the list must be fully usable INSIDE the window. A product cell near the bottom of the screen
+    // (e.g. the blank row at the foot of the invoice table, which the Sales auto-scroll deliberately brings into view)
+    // used to open its ~260px list below the cell and run off the bottom of the window. Open on the side with room, cap
+    // the height to that room, and keep it inside the window horizontally.
+    const GAP = 4, EDGE = 8, WANT = 270
+    const below = window.innerHeight - rect.bottom - GAP - EDGE
+    const above = rect.top - GAP - EDGE
+    const left  = Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE))
+    if (below >= Math.min(WANT, 200) || below >= above) {
+      setDropdownPos({ top: rect.bottom + GAP, left, width, maxHeight: Math.max(96, Math.min(WANT, below)) })
+    } else {
+      setDropdownPos({ bottom: window.innerHeight - rect.top + GAP, left, width, maxHeight: Math.max(96, Math.min(WANT, above)) })   // flipped above the cell
+    }
   }, [])
 
   useEffect(() => {
@@ -469,9 +485,10 @@ const ProductSearchCell = forwardRef<ProductSearchCellHandle, Props>(function Pr
         <div
           ref={dropdownRef}
           className="psc-dropdown"
-          style={{ position: 'fixed', top: dropdownPos.top, left: dropdownPos.left, width: dropdownPos.width }}
+          style={{ position: 'fixed', top: dropdownPos.top, bottom: dropdownPos.bottom, left: dropdownPos.left, width: dropdownPos.width, maxHeight: dropdownPos.maxHeight }}
         >
-          <ul ref={listRef} className="psc-list" role="listbox">
+          <ul ref={listRef} className="psc-list" role="listbox"
+              style={dropdownPos.maxHeight ? { maxHeight: Math.min(260, dropdownPos.maxHeight - 6) } : undefined}>
 
             {/* Loading */}
             {loading && results.length === 0 && (
