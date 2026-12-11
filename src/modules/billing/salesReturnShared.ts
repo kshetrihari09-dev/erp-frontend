@@ -7,6 +7,14 @@ import { fmt } from '@/utils'
 
 export type Settlement = 'adjust' | 'cash_refund' | 'bank_refund'
 
+/** `.pos-mode-pill` never wraps; long labels ("Direct Sales Return (Without Original Invoice)", "Credit to customer account") would be cut off on a phone. */
+export const WRAP_PILL: import('react').CSSProperties = { whiteSpace: 'normal', maxWidth: '100%', textAlign: 'left', lineHeight: 1.25 }
+
+export type ReturnType = 'invoice' | 'direct'
+export type ReturnStatus = 'draft' | 'posted' | 'cancelled'
+export const RETURN_TYPE_LABEL: Record<ReturnType, string> = { invoice: 'Against invoice', direct: 'Direct (no invoice)' }
+export const NO_INVOICE_TEXT = 'Direct return — no original invoice'
+
 export const SETTLE_LABEL: Record<Settlement, string> = {
   adjust: 'Credit to customer account', cash_refund: 'Cash refund', bank_refund: 'Bank refund',
 }
@@ -19,7 +27,11 @@ export interface ReturnDetail {
   cc_amount: number; tax_amount: number; round_off: number; net_credit: number; applied_to_invoice: number
   customer_credit: number; refund_amount: number; settlement: Settlement; narration?: string; credit_note_no?: string
   refund_voucher_no?: string; voucher_id?: string
-  items: { id: string; product_name: string; batch_no?: string; expiry?: string; qty: number; rate: number; discount_pct: number
+  /** 'direct' = recorded WITHOUT an original invoice (invoice_no is then null). Older rows are 'invoice'. */
+  return_type?: ReturnType; status?: ReturnStatus; return_reason?: string | null
+  void_reason?: string | null; voided_at?: string | null; is_cancellation?: boolean; party_id?: string | null
+  items: { id: string; product_id?: string | null; product_name: string; batch_id?: string | null; batch_no?: string; expiry?: string; expiry_date?: string | null
+    qty: number; rate: number; discount_pct: number; tax_rate?: number; tax_amount?: number
     gross_amount: number; discount_amount: number; net_amount: number; invoice_no?: string; return_no?: string }[]
   returns?: ReturnDetail[]
 }
@@ -46,8 +58,10 @@ export function settlementText(d: ReturnDetail): string {
 export function returnToPrintData(d: ReturnDetail): PrintData {
   return {
     voucherNo: d.return_no, type: 'SALE_RETURN', date: d10(d.return_date), dateBS: d.date_bs || undefined,
-    referenceNo: d.invoice_no, partyName: d.party_name || undefined, partyAddress: d.party_address || undefined,
-    partyPhone: d.party_phone || undefined, partyPan: d.party_pan || undefined, narration: d.narration || undefined,
+    // a direct return has no invoice: say so instead of printing an empty or invented reference
+    referenceNo: d.return_type === 'direct' ? NO_INVOICE_TEXT : d.invoice_no, partyName: d.party_name || undefined, partyAddress: d.party_address || undefined,
+    partyPhone: d.party_phone || undefined, partyPan: d.party_pan || undefined,
+    narration: [d.return_reason ? `Reason: ${d.return_reason}` : '', d.narration || ''].filter(Boolean).join(' — ') || undefined,
     items: d.items.map(i => ({
       product_name: i.product_name, batch_no: i.batch_no || undefined, expiry: i.expiry || undefined,
       qty: num(i.qty), rate: num(i.rate), discount_pct: num(i.discount_pct) || undefined, amount: num(i.gross_amount),

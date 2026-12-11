@@ -269,6 +269,16 @@ export const salesReturnsAPI = {
   invoice:   (saleId: string)  => http.get(`/returns/sales/invoices/${saleId}`),
   detail:    (voucherId: string) => http.get(`/returns/sales/detail/${voucherId}`),
   preview:   (data: Params)    => http.post('/returns/sales/preview', data),
+  // Direct return (NO original invoice), drafts, and cancellation of a posted return (either kind).
+  previewDirect:     (data: Params)              => http.post('/returns/sales/direct/preview', data),
+  createDirect:      (data: Params)              => http.post('/returns/sales/direct', data),            // save_as: 'draft' | 'post'
+  updateDirectDraft: (id: string, data: Params)  => http.put(`/returns/sales/direct/${id}`, data),
+  postDirectDraft:   (id: string, data?: Params) => http.post(`/returns/sales/direct/${id}/post`, data ?? {}),
+  deleteDirectDraft: (id: string)                => http.delete(`/returns/sales/direct/${id}`),
+  cancel:            (id: string, reason: string) => http.post(`/returns/sales/${id}/cancel`, { reason }),
+  records:           (params?: Params)           => http.get('/returns/sales/records', { params }),       // every return incl. drafts
+  record:            (id: string)                => http.get(`/returns/sales/records/${id}`),
+  productBatches:    (productId: string)         => http.get(`/returns/sales/products/${productId}/batches`),
 }
 
 // ─── Purchase Returns (dedicated module) ───────────────────────────────────────
