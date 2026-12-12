@@ -100,7 +100,7 @@ export default function ReminderAlarmWatcher() {
   useEffect(() => {
     if (!isPrimary) return
     const tick = () => setNow(new Date())
-    const timer = setInterval(tick, 30_000)
+    const timer = setInterval(tick, 60_000)
     const onVisible = () => { if (document.visibilityState === 'visible') tick() }
     document.addEventListener('visibilitychange', onVisible)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }

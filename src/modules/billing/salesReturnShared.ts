@@ -31,7 +31,7 @@ export interface ReturnDetail {
   return_type?: ReturnType; status?: ReturnStatus; return_reason?: string | null
   void_reason?: string | null; voided_at?: string | null; is_cancellation?: boolean; party_id?: string | null
   items: { id: string; product_id?: string | null; product_name: string; batch_id?: string | null; batch_no?: string; expiry?: string; expiry_date?: string | null
-    qty: number; rate: number; discount_pct: number; tax_rate?: number; tax_amount?: number
+    qty: number; bonus?: number; rate: number; discount_pct: number; cc_pct?: number; cc_amount?: number; tax_rate?: number; tax_amount?: number
     gross_amount: number; discount_amount: number; net_amount: number; invoice_no?: string; return_no?: string }[]
   returns?: ReturnDetail[]
 }
@@ -65,6 +65,7 @@ export function returnToPrintData(d: ReturnDetail): PrintData {
     items: d.items.map(i => ({
       product_name: i.product_name, batch_no: i.batch_no || undefined, expiry: i.expiry || undefined,
       qty: num(i.qty), rate: num(i.rate), discount_pct: num(i.discount_pct) || undefined, amount: num(i.gross_amount),
+      bonus: num(i.bonus) || undefined, cc_pct: num(i.cc_pct) || undefined, cc_amount: num(i.cc_amount) || undefined,
     })),
     subtotal: num(d.goods_amount), discountAmt: num(d.discount_amount), ccAmount: num(d.cc_amount), taxAmt: num(d.tax_amount),
     roundOff: num(d.round_off), netTotal: num(d.net_credit), settlement: settlementText(d),

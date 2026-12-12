@@ -21,10 +21,10 @@ import DateSystemInput from '@/components/shared/DateSystemInput'
 import FiscalYearHint, { useFiscalYearCheck } from '@/components/forms/FiscalYearHint'
 import MobileProductSheet from '@/components/forms/MobileProductSheet'
 import { FieldLabel, SummaryRow } from '@/components/shared/PosParts'
-import { useViewportWidth, isPhoneW } from '@/hooks/useViewportWidth'
+import { useViewportWidth, isPhoneW, isDesktopW } from '@/hooks/useViewportWidth'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { Button, Modal, Alert, Kbd } from '@/components/ui'
-import { fmt } from '@/utils'
+import { fmt, calcRowAmount, productCcPct } from '@/utils'
 import { CustomerPicker, type CustomerOpt } from './SalesReturnCustomerPicker'
 import { type Settlement, type ReturnDetail, WRAP_PILL, SETTLE_LABEL, NO_INVOICE_TEXT, num, d10, errMsg, errCode, uuid } from './salesReturnShared'
 
@@ -35,11 +35,11 @@ const REASONS = ['Damaged', 'Expired', 'Wrong item supplied', 'Quality complaint
 interface BatchOpt { id: string; batch_no: string | null; expiry_date: string | null; qty_remaining: number; unit_cost: number; expired: boolean }
 interface DLine {
   key: number; product_id: string; name: string; unit?: string; taxRate: number
-  qty: string; rate: string; discount: string
+  qty: string; bonus: string; rate: string; discount: string; ccPct: string
   batchChoice: string; newBatchNo: string; newExpiry: string
   batches: BatchOpt[] | null
 }
-interface Preview { totals: { goods: number; discount: number; tax: number; round_off: number; net_credit: number }; lines: { net: number; tax: number }[] }
+interface Preview { totals: { goods: number; discount: number; cc?: number; tax: number; round_off: number; net_credit: number }; lines: { net: number; tax: number; cc?: number }[] }
 
 export interface SalesReturnDirectProps {
   active: boolean
@@ -75,6 +75,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
   const [customerOpen, setCustomerOpen] = useState(true)
   const [sheetKey, setSheetKey] = useState<number | null>(null)
   const vw = useViewportWidth()
+  const wide = isDesktopW(vw)
   const phone = isPhoneW(vw)   // phone ≤767 → compact rows; tablet + desktop keep the table, exactly like the Sales page
   const txn = useRef(uuid())
   const savingRef = useRef(false)
@@ -104,11 +105,12 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
     } catch { patchLine(key, { batches: [], batchChoice: NEW_BATCH }) }
   }, [patchLine])
 
-  function addProduct(p: { id: string; name: string; unit?: string; sales_rate?: number | string; mrp?: number | string; tax_rate?: number | string }) {
+  function addProduct(p: { id: string; name: string; unit?: string; sales_rate?: number | string; mrp?: number | string; tax_rate?: number | string; cc_pct?: number | string }) {
     const key = ++keySeq
     setLines(ls => [...ls, {
       key, product_id: String(p.id), name: p.name, unit: p.unit, taxRate: num(p.tax_rate),
-      qty: '1', rate: String(num(p.sales_rate) || num(p.mrp) || ''), discount: '0', batchChoice: '', newBatchNo: '', newExpiry: '', batches: null,
+      // C.C % is filled from the product's saved cc_pct (same helper the Sales page uses); it stays editable per line
+      qty: '1', bonus: '', rate: String(num(p.sales_rate) || num(p.mrp) || ''), discount: '0', ccPct: productCcPct(p) ? String(productCcPct(p)) : '', batchChoice: '', newBatchNo: '', newExpiry: '', batches: null,
     }])
     void loadBatches(key, String(p.id))
   }
@@ -126,7 +128,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
         if (d.party_id) { setWalkin(false); setCustomer({ id: d.party_id, name: d.party_name || 'Customer', phone: d.party_phone, address: d.party_address, pan_no: d.party_pan }) } else { setWalkin(true); setCustomer(null) }
         const ls: DLine[] = d.items.map(i => ({
           key: ++keySeq, product_id: String(i.product_id), name: i.product_name, taxRate: num(i.tax_rate),
-          qty: String(num(i.qty)), rate: String(num(i.rate)), discount: String(num(i.discount_pct)),
+          qty: String(num(i.qty)), bonus: num(i.bonus) ? String(num(i.bonus)) : '', rate: String(num(i.rate)), discount: String(num(i.discount_pct)), ccPct: num(i.cc_pct) ? String(num(i.cc_pct)) : '',
           batchChoice: '', newBatchNo: i.batch_id ? '' : (i.batch_no || ''), newExpiry: i.batch_id ? '' : d10(i.expiry_date || i.expiry), batches: null,
         }))
         setLines(ls); txn.current = uuid()
@@ -139,19 +141,26 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
   // ── request body (only what the user entered; the server prices it) ──
   const bodyLines = useMemo(() => lines.map(l => ({
     product_id: l.product_id, qty: Number(l.qty), rate: Number(l.rate), discount_pct: Number(l.discount) || 0,
+    ...(Number(l.bonus) > 0 ? { bonus: Number(l.bonus), cc_pct: Number(l.ccPct) || 0 } : {}),
     ...(l.batchChoice === NEW_BATCH ? { batch_no: l.newBatchNo.trim() || undefined, expiry_date: l.newExpiry || undefined } : l.batchChoice ? { batch_id: l.batchChoice } : {}),
   })), [lines])
+  const bonusOk = (l: DLine) => l.bonus === '' || (Number.isFinite(Number(l.bonus)) && Number(l.bonus) >= 0)
+  const ccOk = (l: DLine) => l.ccPct === '' || (Number.isFinite(Number(l.ccPct)) && Number(l.ccPct) >= 0 && Number(l.ccPct) <= 100)
+  /** Row credit — the SAME calcRowAmount the Sales page uses: qty·rate·(1−disc%) + bonus·rate·cc%/100. */
+  const rowCalc = (l: DLine) => calcRowAmount({ qty: Number(l.qty) || 0, rate: Number(l.rate) || 0, bonus: Number(l.bonus) || 0, discount_pct: Number(l.discount) || 0, cc_pct: Number(l.ccPct) || 0 })
   const lineProblems = useMemo(() => lines.map(l => {
     if (!(Number(l.qty) > 0)) return 'Enter a quantity'
     if (!(Number(l.rate) > 0)) return 'Enter a rate'
     const d = Number(l.discount) || 0
     if (d < 0 || d >= 100) return 'Discount must be 0–99.99%'
+    if (!bonusOk(l)) return 'Bonus must be 0 or more'
+    if (!ccOk(l)) return 'C.C % must be 0–100'
     if (l.batches === null) return 'Loading batches…'
     if (l.batchChoice === NEW_BATCH) { if (!l.newBatchNo.trim()) return 'Enter the batch number'; if (!/^\d{4}-\d{2}-\d{2}$/.test(l.newExpiry)) return 'Enter the expiry date' }
     else if (!l.batchChoice) return 'Choose a batch'
     return ''
   }), [lines])
-  const numbersOk = lines.length > 0 && lines.every(l => Number(l.qty) > 0 && Number(l.rate) > 0 && (Number(l.discount) || 0) >= 0 && (Number(l.discount) || 0) < 100)
+  const numbersOk = lines.length > 0 && lines.every(l => Number(l.qty) > 0 && Number(l.rate) > 0 && (Number(l.discount) || 0) >= 0 && (Number(l.discount) || 0) < 100 && bonusOk(l) && ccOk(l))
   const expiredPicked = lines.some(l => l.batches?.find(b => b.id === l.batchChoice)?.expired || (l.batchChoice === NEW_BATCH && l.newExpiry && l.newExpiry <= date))
 
   // ── server preview (debounced, newest answer wins) ──
@@ -339,6 +348,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
           <div className="w-full mt-4 space-y-0.5">
             <SummaryRow label="Goods" value={fmt(t?.goods ?? 0)} />
             <SummaryRow label="Discount reversed" value={`-${fmt(t?.discount ?? 0)}`} muted={!t?.discount} />
+            <SummaryRow label="C.C Charge" value={fmt(t?.cc ?? 0)} muted={!t?.cc} />
             <SummaryRow label="VAT incl." value={fmt(t?.tax ?? 0)} muted={!t?.tax} />
             <SummaryRow label="Round Off" value={`${(t?.round_off ?? 0) >= 0 ? '+' : '-'}${fmt(Math.abs(t?.round_off ?? 0))}`} muted={!t?.round_off} />
             <SummaryRow label="Net Credit" value={fmt(netCredit)} highlight large />
@@ -379,12 +389,14 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
               <table className="pos-table">
                 <thead><tr>
                   <th style={{ minWidth: 150, textAlign: 'left' }}>Product / Particular</th><th style={{ minWidth: 150, textAlign: 'left' }}>Batch</th>
-                  <th style={{ width: 64, textAlign: 'right' }}>Qty</th><th style={{ width: 80, textAlign: 'right' }}>Rate</th><th style={{ width: 64, textAlign: 'right' }}>Disc%</th>
+                  <th style={{ width: 64, textAlign: 'right' }}>Qty</th><th style={{ width: 64, textAlign: 'right' }}>Bonus</th>
+                  <th style={{ width: 80, textAlign: 'right' }}>Rate</th><th style={{ width: 64, textAlign: 'right' }}>Disc%</th>
+                  <th style={{ width: 64, textAlign: 'right' }}>C.C %</th>{wide && <th style={{ width: 84, textAlign: 'right' }}>C.C Amount</th>}
                   <th style={{ width: 88, textAlign: 'right' }}>Credit</th><th style={{ width: 36 }} />
                 </tr></thead>
                 <tbody>
                   {lines.length === 0 && (
-                    <tr><td colSpan={7} className="pos-cell-display" style={{ textAlign: 'center', padding: '22px 8px', color: 'var(--text-4)' }}>
+                    <tr><td colSpan={wide ? 9 : 8} className="pos-cell-display" style={{ textAlign: 'center', padding: '22px 8px', color: 'var(--text-4)' }}>
                       No items yet — scan a barcode or search a product above (F2). You can add several.</td></tr>
                   )}
                   {lines.map((l, idx) => (
@@ -396,9 +408,15 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
                       </td>
                       <td>{batchControl(l, 'pos-cell-input')}</td>
                       <td><input inputMode="decimal" aria-label={`Quantity of ${l.name}`} className="pos-cell-input pos-cell-num" value={l.qty} onChange={e => patchLine(l.key, { qty: e.target.value })} /></td>
+                      <td><input inputMode="decimal" aria-label={`Bonus of ${l.name}`} className="pos-cell-input pos-cell-num" placeholder="0" value={l.bonus} onChange={e => patchLine(l.key, { bonus: e.target.value })} /></td>
                       <td><input inputMode="decimal" aria-label={`Rate of ${l.name}`} className="pos-cell-input pos-cell-num" value={l.rate} onChange={e => patchLine(l.key, { rate: e.target.value })} /></td>
                       <td><input inputMode="decimal" aria-label={`Discount of ${l.name}`} className="pos-cell-input pos-cell-num" value={l.discount} onChange={e => patchLine(l.key, { discount: e.target.value })} /></td>
-                      <td className="pos-cell-display pos-cell-display--right pos-cell-display--bold">{preview?.lines?.[idx]?.net != null ? fmt(preview.lines[idx].net) : <span className="text-[var(--text-4)]">—</span>}</td>
+                      <td><input inputMode="decimal" aria-label={`C.C % of ${l.name}`} className="pos-cell-input pos-cell-num" placeholder="0" value={l.ccPct} onChange={e => patchLine(l.key, { ccPct: e.target.value })} /></td>
+                      {wide && <td className="pos-cell-display pos-cell-display--right">{rowCalc(l).cc_amount > 0 ? fmt(rowCalc(l).cc_amount) : <span className="text-[var(--text-4)]">—</span>}</td>}
+                      <td className="pos-cell-display pos-cell-display--right pos-cell-display--bold">
+                        {Number(l.qty) > 0 && Number(l.rate) > 0 ? fmt(rowCalc(l).amount) : <span className="text-[var(--text-4)]">—</span>}
+                        {!wide && rowCalc(l).cc_amount > 0 && <div className="text-[10px] font-normal text-[var(--text-4)]">incl. C.C {fmt(rowCalc(l).cc_amount)}</div>}
+                      </td>
                       <td><button type="button" className="pos-row-delete" onClick={() => removeLine(l.key)} tabIndex={-1} title="Remove row" aria-label={`Remove ${l.name}`}><Trash2 size={13} /></button></td>
                     </tr>
                   ))}
@@ -413,20 +431,20 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
           <div className="pos-mobile-items pmic-table pmic-table--summary">
             {lines.length === 0 && <div className="text-center text-xs text-[var(--text-4)] py-4">No items yet — scan or search a product above.</div>}
             {lines.map((l, idx) => {
-              const net = preview?.lines?.[idx]?.net
               return (
                   <div key={l.key} data-testid="direct-line" className="pmic-row2 pmic-row2--summary" role="button" tabIndex={0} onClick={() => setSheetKey(l.key)}
                     onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setSheetKey(l.key) } }}>
                     <div className="pmic-row2-product">
                       <span className="pmic-sum-name">{l.name}</span>
+                      <span className="pmic-sum-cc">CC% {Number(l.ccPct) || 0}{Number(l.discount) > 0 ? ` · Disc ${Number(l.discount)}%` : ''}</span>
                       {lineProblems[idx] && lineProblems[idx] !== 'Loading batches…' && <span className="text-[10.5px] text-red-600">{lineProblems[idx]}</span>}
                     </div>
                     <button type="button" className="pmic-row2-remove" onClick={e => { e.stopPropagation(); removeLine(l.key) }} aria-label={`Remove ${l.name}`}><Trash2 size={14} /></button>
                     <div className="pmic-sum-metrics">
                       <div className="pmic-sum-m"><span>Qty</span><b>{l.qty || 0}</b></div>
-                      <div className="pmic-sum-m"><span>Disc%</span><b>{l.discount || 0}</b></div>
+                      <div className="pmic-sum-m"><span>Bonus</span><b>{l.bonus || 0}</b></div>
                       <div className="pmic-sum-m"><span>Rate</span><b>{l.rate || 0}</b></div>
-                      <div className="pmic-sum-m pmic-sum-m--amount"><span>Credit</span><b>{net != null ? fmt(net) : '—'}</b></div>
+                      <div className="pmic-sum-m pmic-sum-m--amount"><span>Credit</span><b>{Number(l.qty) > 0 && Number(l.rate) > 0 ? fmt(rowCalc(l).amount) : '—'}</b></div>
                     </div>
                   </div>
                 )
@@ -437,13 +455,17 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
                 <div className="mps-grid">
                   <label className="mps-field"><span className="mps-label">Qty</span>
                     <input inputMode="decimal" aria-label={`Quantity of ${sheetLine.name}`} className="mps-input" value={sheetLine.qty} onChange={e => patchLine(sheetLine.key, { qty: e.target.value })} /></label>
+                  <label className="mps-field"><span className="mps-label">Bonus</span>
+                    <input inputMode="decimal" aria-label={`Bonus of ${sheetLine.name}`} className="mps-input" placeholder="0" value={sheetLine.bonus} onChange={e => patchLine(sheetLine.key, { bonus: e.target.value })} /></label>
                   <label className="mps-field"><span className="mps-label">Disc %</span>
                     <input inputMode="decimal" aria-label={`Discount of ${sheetLine.name}`} className="mps-input" value={sheetLine.discount} onChange={e => patchLine(sheetLine.key, { discount: e.target.value })} /></label>
                   <label className="mps-field"><span className="mps-label">Return rate</span>
                     <input inputMode="decimal" aria-label={`Rate of ${sheetLine.name}`} className="mps-input" value={sheetLine.rate} onChange={e => patchLine(sheetLine.key, { rate: e.target.value })} /></label>
+                  <label className="mps-field"><span className="mps-label">C.C %</span>
+                    <input inputMode="decimal" aria-label={`C.C % of ${sheetLine.name}`} className="mps-input" placeholder="0" value={sheetLine.ccPct} onChange={e => patchLine(sheetLine.key, { ccPct: e.target.value })} /></label>
                 </div>
                 {lineNotes(sheetLine, sheetIdx)}
-                <div className="mps-amount"><span className="mps-label">Credit</span><strong>{preview?.lines?.[sheetIdx]?.net != null ? fmt(preview.lines[sheetIdx].net) : '—'}</strong></div>
+                <div className="mps-amount"><span className="mps-label">Credit</span><strong>{Number(sheetLine.qty) > 0 && Number(sheetLine.rate) > 0 ? fmt(rowCalc(sheetLine).amount) : '—'}</strong></div>
               </MobileProductSheet>
             )}
           </div>
@@ -461,7 +483,8 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
         <div className="pos-card-title mb-3"><span aria-hidden="true" style={{ fontSize: 14 }}>🧾</span> Credit Summary</div>
         <SummaryRow label="Goods" value={fmt(t?.goods ?? 0)} />
         <SummaryRow label="Discount reversed" value={`-${fmt(t?.discount ?? 0)}`} muted={!t?.discount} />
-        <SummaryRow label="VAT incl." value={fmt(t?.tax ?? 0)} muted={!t?.tax} />
+        <SummaryRow label="C.C Charge" value={fmt(t?.cc ?? 0)} muted={!t?.cc} />
+            <SummaryRow label="VAT incl." value={fmt(t?.tax ?? 0)} muted={!t?.tax} />
         <SummaryRow label="Round Off" value={`${(t?.round_off ?? 0) >= 0 ? '+' : '-'}${fmt(Math.abs(t?.round_off ?? 0))}`} muted={!t?.round_off} />
         <SummaryRow label="Net Credit" value={fmt(netCredit)} highlight large />
       </div>

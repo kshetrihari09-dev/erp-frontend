@@ -21,19 +21,20 @@ import { Button, Modal, Alert, Empty, Kbd } from '@/components/ui'
 import { FieldLabel, SummaryRow } from '@/components/shared/PosParts'
 import { useViewportWidth, isPhoneW, isDesktopW } from '@/hooks/useViewportWidth'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
-import { fmt } from '@/utils'
+import { fmt, calcRowAmount } from '@/utils'
 import { formatDisplayDate } from '@/utils/dateSystem'
 import { type Settlement, type ReturnDetail, WRAP_PILL, SETTLE_LABEL, num, d10, errMsg, uuid } from './salesReturnShared'
 
 const today = () => new Date().toISOString().slice(0, 10)
 
 interface InvoiceRow { id: string; invoice_no: string; date_ad: string; party_name?: string; party_phone?: string; net_total: number; returnable_qty: number; returnable_value: number }
-interface InvItem { id: string; product_id: string; product_name: string; batch_no?: string; expiry?: string; sold_qty: number; returned_qty: number; remaining_qty: number; rate: number; discount_pct: number; expired: boolean }
+interface InvItem { id: string; product_id: string; product_name: string; batch_no?: string; expiry?: string; sold_qty: number; returned_qty: number; remaining_qty: number; rate: number; discount_pct: number; expired: boolean
+  bonus?: number; cc_pct?: number; cc_amount?: number; returned_bonus?: number; remaining_bonus?: number }
 interface InvoiceFull {
   id: string; invoice_no: string; date_ad: string; party_id?: string | null; party?: { name?: string } | null; net_total: number; due_amount: number
   returnable_value: number; previous_returns: { id: string; return_no: string; net_credit: number }[]; items: InvItem[]
 }
-interface Preview { lines?: { sale_item_id: string; net: number }[]; totals: { goods: number; discount: number; tax: number; round_off: number; net_credit: number }; refundable: number; invoice_due: number; applied_if_adjusted: number }
+interface Preview { lines?: { sale_item_id: string; net: number; cc?: number }[]; totals: { goods: number; discount: number; cc?: number; tax: number; round_off: number; net_credit: number }; refundable: number; invoice_due: number; applied_if_adjusted: number }
 
 export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }: { active: boolean; onPosted?: (d: ReturnDetail) => void; onPrint?: (d: ReturnDetail) => void }) {
   const { success, error: toastError } = useUIStore()
@@ -46,6 +47,8 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
   const [inv, setInv] = useState<InvoiceFull | null>(null)
   const [loadingInv, setLoadingInv] = useState(false)
   const [qty, setQty] = useState<Record<string, string>>({})
+  const [bonus, setBonus] = useState<Record<string, string>>({})     // blank = original pro-rata C.C; a number = that bonus comes back
+  const [ccPct, setCcPct] = useState<Record<string, string>>({})     // override of the invoice line's C.C %
   const [date, setDate] = useState(today())
   const [narration, setNarration] = useState('')
   const [settlement, setSettlement] = useState<Settlement>('adjust')
@@ -82,19 +85,28 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
     try {
       const r = await salesReturnsAPI.invoice(row.id)
       const full = r.data?.data as InvoiceFull
-      setInv(full); setQty({}); setPreview(null); setPreviewErr(''); setRefundAmt(''); setNarration('')
+      setInv(full); setQty({}); setBonus({}); setCcPct({}); setPreview(null); setPreviewErr(''); setRefundAmt(''); setNarration('')
       setSettlement(full.party_id ? 'adjust' : 'cash_refund')
       setDate(d => (d < d10(full.date_ad) ? d10(full.date_ad) : d)); txn.current = uuid()
     } catch (e) { toastError('Could not open the invoice', errMsg(e, '')) } finally { setLoadingInv(false) }
   }
 
-  function clearInvoice() { setInv(null); setQty({}); setPreview(null); setQ(''); setRefundAmt(''); txn.current = uuid() }
+  function clearInvoice() { setInv(null); setQty({}); setBonus({}); setCcPct({}); setPreview(null); setQ(''); setRefundAmt(''); txn.current = uuid() }
 
   const walkinInvoice = !!inv && !inv.party_id
-  const requested = useMemo(() => (inv?.items ?? []).map(i => ({ sale_item_id: i.id, qty: Number(qty[i.id]) || 0 })).filter(r => r.qty > 0), [inv, qty])
+  const bonusLeft = (i: InvItem) => Number(i.remaining_bonus ?? 0)
+  const hasBonus = (i: InvItem) => bonus[i.id] != null && bonus[i.id] !== ''
+  const ccVal = (i: InvItem) => ccPct[i.id] ?? (i.cc_pct ? String(i.cc_pct) : '')       // defaults to the C.C % the invoice line was sold with
+  const bonusBad = (i: InvItem) => hasBonus(i) && (!(Number(bonus[i.id]) >= 0) || Number(bonus[i.id]) > bonusLeft(i) + 1e-9)
+  const ccBad = (i: InvItem) => hasBonus(i) && ccVal(i) !== '' && !(Number(ccVal(i)) >= 0 && Number(ccVal(i)) <= 100)
+  // bonus / cc_pct are sent ONLY when a bonus was typed — otherwise the request is the plain { sale_item_id, qty } it always was
+  const requested = useMemo(() => (inv?.items ?? []).map(i => ({
+    sale_item_id: i.id, qty: Number(qty[i.id]) || 0,
+    ...(bonus[i.id] != null && bonus[i.id] !== '' ? { bonus: Number(bonus[i.id]) || 0, cc_pct: Number(ccPct[i.id] ?? i.cc_pct) || 0 } : {}),
+  })).filter(r => r.qty > 0), [inv, qty, bonus, ccPct])
   const overLimit = (i: InvItem) => (Number(qty[i.id]) || 0) > i.remaining_qty + 1e-9
   const anyOver = !!inv && inv.items.some(overLimit)
-  const anyBadNumber = !!inv && inv.items.some(i => qty[i.id] != null && qty[i.id] !== '' && !(Number(qty[i.id]) >= 0))
+  const anyBadNumber = !!inv && inv.items.some(i => (qty[i.id] != null && qty[i.id] !== '' && !(Number(qty[i.id]) >= 0)) || bonusBad(i) || ccBad(i))
 
   // ── server preview: the same arithmetic that will post ──
   useEffect(() => {
@@ -136,9 +148,15 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
   ], { enabled: active && !!inv })
 
   const t = preview?.totals
+  const lineCc = (i: InvItem) => {
+    if (!(Number(qty[i.id]) > 0)) return 0
+    const srv = preview?.lines?.find(l => l.sale_item_id === i.id)?.cc
+    if (srv != null) return srv
+    return hasBonus(i) ? calcRowAmount({ qty: 0, rate: i.rate, bonus: Number(bonus[i.id]) || 0, discount_pct: 0, cc_pct: Number(ccVal(i)) || 0 }).cc_amount : 0
+  }
   const lineCredit = (id: string) => preview?.lines?.find(l => l.sale_item_id === id)?.net
   const itemCount = requested.length
-  const hint = `${requested.length === 0 ? 'Enter the quantity returned on at least one line. ' : ''}${anyOver ? 'Fix the quantities marked in red. ' : ''}`
+  const hint = `${inv?.items.some(bonusBad) ? 'Bonus is more than what is left to return. ' : ''}${requested.length === 0 ? 'Enter the quantity returned on at least one line. ' : ''}${anyOver ? 'Fix the quantities marked in red. ' : ''}`
 
   if (!active) return null
   return (
@@ -221,6 +239,7 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
               <div className="w-full mt-4 space-y-0.5">
                 <SummaryRow label="Goods" value={fmt(t?.goods ?? 0)} />
                 <SummaryRow label="Discount reversed" value={`-${fmt(t?.discount ?? 0)}`} muted={!t?.discount} />
+                <SummaryRow label="C.C Charge" value={fmt(t?.cc ?? 0)} muted={!t?.cc} />
                 <SummaryRow label="VAT incl." value={fmt(t?.tax ?? 0)} muted={!t?.tax} />
                 <SummaryRow label="Round Off" value={`${(t?.round_off ?? 0) >= 0 ? '+' : '-'}${fmt(Math.abs(t?.round_off ?? 0))}`} muted={!t?.round_off} />
                 <SummaryRow label="Net Credit" value={fmt(netCredit)} highlight large />
@@ -247,7 +266,10 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
                       {wide && <><th style={{ width: 64, textAlign: 'right' }}>Sold</th><th style={{ width: 76, textAlign: 'right' }}>Returned</th></>}
                       <th style={{ width: 84, textAlign: 'right' }}>Can Return</th>
                       <th style={{ width: 80, textAlign: 'right' }}>Rate</th><th style={{ width: 60, textAlign: 'right' }}>Disc%</th>
-                      <th style={{ width: 84 }}>Return Qty</th><th style={{ width: 88, textAlign: 'right' }}>Credit</th>
+                      <th style={{ width: 84 }}>Return Qty</th>
+                      <th style={{ width: 76 }} title="Bonus coming back. Empty = C.C is credited pro-rata with the quantity; 0 = no C.C credit.">Bonus</th>
+                      <th style={{ width: 64 }}>C.C %</th>{wide && <th style={{ width: 84, textAlign: 'right' }}>C.C Amount</th>}
+                      <th style={{ width: 88, textAlign: 'right' }}>Credit</th>
                     </tr></thead>
                     <tbody>
                       {inv.items.map(i => {
@@ -270,7 +292,25 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
                                 onChange={e => setQty(st => ({ ...st, [i.id]: e.target.value }))} />
                               {over && <div className="text-[10px] text-red-600" role="alert">Only {num(i.remaining_qty)} left to return</div>}
                             </td>
-                            <td className="pos-cell-display pos-cell-display--right pos-cell-display--bold">{net != null ? fmt(net) : <span className="text-[var(--text-4)]">—</span>}</td>
+                            <td>
+                              {bonusLeft(i) > 0 ? (
+                                <>
+                                  <input inputMode="decimal" aria-label={`Bonus returned of ${i.product_name}`} placeholder="—" className={`pos-cell-input pos-cell-num ${bonusBad(i) ? 'border-red-500' : ''}`}
+                                    value={bonus[i.id] ?? ''} onChange={e => setBonus(st => ({ ...st, [i.id]: e.target.value }))} />
+                                  <div className="text-[10px] text-[var(--text-4)] text-right">of {num(bonusLeft(i))}</div>
+                                  {bonusBad(i) && <div className="text-[10px] text-red-600" role="alert">Only {num(bonusLeft(i))} bonus left</div>}
+                                </>
+                              ) : <div className="pos-cell-display pos-cell-display--right text-[var(--text-4)]">—</div>}
+                            </td>
+                            <td>
+                              <input inputMode="decimal" aria-label={`C.C % of ${i.product_name}`} disabled={!hasBonus(i)} placeholder="0" className={`pos-cell-input pos-cell-num ${ccBad(i) ? 'border-red-500' : ''}`}
+                                value={ccVal(i)} onChange={e => setCcPct(st => ({ ...st, [i.id]: e.target.value }))} />
+                            </td>
+                            {wide && <td className="pos-cell-display pos-cell-display--right">{lineCc(i) > 0 ? fmt(lineCc(i)) : <span className="text-[var(--text-4)]">—</span>}</td>}
+                            <td className="pos-cell-display pos-cell-display--right pos-cell-display--bold">
+                              {net != null ? fmt(net) : <span className="text-[var(--text-4)]">—</span>}
+                              {!wide && lineCc(i) > 0 && <div className="text-[10px] font-normal text-[var(--text-4)]">incl. C.C {fmt(lineCc(i))}</div>}
+                            </td>
                           </tr>
                         )
                       })}
@@ -295,6 +335,17 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
                         <div style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.product_name}</div>
                         <div className="text-[10.5px] text-[var(--text-4)]">{i.batch_no || '—'} · sold {num(i.sold_qty)} · returned {num(i.returned_qty)} · can return <b className="text-[var(--text-3)]">{num(i.remaining_qty)}</b>{i.expired && <span className="ml-1 text-amber-600">expired batch</span>}</div>
                         {over && <div className="text-[10.5px] text-red-600" role="alert">Only {num(i.remaining_qty)} left to return</div>}
+                        {bonusLeft(i) > 0 && (
+                          <div className="flex gap-2 mt-1">
+                            <div className="pmic-row2-cc-wrap"><span className="pmic-row2-cc-label">Bonus</span>
+                              <input type="number" inputMode="decimal" min={0} step="any" aria-label={`Bonus returned of ${i.product_name}`} placeholder={`of ${num(bonusLeft(i))}`} className={`pmic-row2-cc-input ${bonusBad(i) ? 'border-red-500' : ''}`}
+                                value={bonus[i.id] ?? ''} onChange={e => setBonus(st => ({ ...st, [i.id]: e.target.value }))} /></div>
+                            <div className="pmic-row2-cc-wrap"><span className="pmic-row2-cc-label">CC%</span>
+                              <input type="number" inputMode="decimal" min={0} step="0.01" aria-label={`C.C % of ${i.product_name}`} disabled={!hasBonus(i)} placeholder="0" className={`pmic-row2-cc-input ${ccBad(i) ? 'border-red-500' : ''}`}
+                                value={ccVal(i)} onChange={e => setCcPct(st => ({ ...st, [i.id]: e.target.value }))} /></div>
+                          </div>
+                        )}
+                        {bonusBad(i) && <div className="text-[10.5px] text-red-600" role="alert">Only {num(bonusLeft(i))} bonus left to return</div>}
                       </div>
                       <input inputMode="decimal" aria-label={`Return quantity of ${i.product_name}`} disabled={i.remaining_qty <= 0} className={`pmic-row2-input ${over ? 'border-red-500' : ''}`} value={qty[i.id] ?? ''} placeholder="0"
                         onChange={e => setQty(st => ({ ...st, [i.id]: e.target.value }))} />
@@ -307,6 +358,9 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
                 })}
               </div>
             )}
+            {inv.items.some(i => Number(i.bonus) > 0) && (
+              <div className="mt-3 text-xs text-[var(--text-3)]">Bonus: leave empty to credit the C.C pro-rata with the quantity; enter the bonus quantity coming back to credit C.C on exactly that bonus (0 = no C.C credit). Bonus never goes back into stock.</div>
+            )}
             {previewErr && phone && <div className="mt-3 text-xs text-red-600" role="alert">{previewErr}</div>}
           </div>
 
@@ -315,7 +369,8 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
             <div className="pos-card-title mb-3"><span aria-hidden="true" style={{ fontSize: 14 }}>🧾</span> Credit Summary</div>
             <SummaryRow label="Goods" value={fmt(t?.goods ?? 0)} />
             <SummaryRow label="Discount reversed" value={`-${fmt(t?.discount ?? 0)}`} muted={!t?.discount} />
-            <SummaryRow label="VAT incl." value={fmt(t?.tax ?? 0)} muted={!t?.tax} />
+            <SummaryRow label="C.C Charge" value={fmt(t?.cc ?? 0)} muted={!t?.cc} />
+                <SummaryRow label="VAT incl." value={fmt(t?.tax ?? 0)} muted={!t?.tax} />
             <SummaryRow label="Round Off" value={`${(t?.round_off ?? 0) >= 0 ? '+' : '-'}${fmt(Math.abs(t?.round_off ?? 0))}`} muted={!t?.round_off} />
             <SummaryRow label="Net Credit" value={fmt(netCredit)} highlight large />
           </div>
