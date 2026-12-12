@@ -203,7 +203,7 @@ describe('actions and layout', () => {
     expect(root.className).not.toMatch(/inset-0|right-|bottom-/)                                         // anchored top-left only
     const css = root.getAttribute('style') || ''
     expect(css).toMatch(/top:\s*calc\(env\(safe-area-inset-top/)
-    expect(css).toMatch(/left:\s*calc\(env\(safe-area-inset-left/)
+    expect(css).toMatch(/right:\s*calc\(env\(safe-area-inset-right/)
     expect(css).toMatch(/width:\s*min\(300px,\s*calc\(100vw/)                                            // 300px max, never wider than the screen
     expect(document.querySelector('[class*="bg-black"], [class*="backdrop"]')).toBeNull()                // no overlay
     expect(root.querySelector('.pointer-events-auto')).toBeTruthy()
