@@ -6956,7 +6956,8 @@ canvas{
      progressively roomier on the left as the viewport widens toward
      1199px, which reads better than a fixed percentage split would at
      both ends of a 768–1199px range. */
-  .pos-theme.sales-two-step > .space-y-4 {
+  .pos-theme.sales-two-step > .space-y-4,
+  .pos-theme.sales-two-step .pos-txn-screen {
     display: grid !important;
     grid-template-columns: minmax(0, 1fr) minmax(260px, 300px);
     gap: 16px;
@@ -6967,7 +6968,8 @@ canvas{
      grid — shared markup with phone/desktop) is made transparent here so
      its two children become direct items of the grid above, without any
      JSX change — just reassigning where the existing cards render. */
-  .pos-theme.sales-two-step > .space-y-4 > .pos-grid-main {
+  .pos-theme.sales-two-step > .space-y-4 > .pos-grid-main,
+  .pos-theme.sales-two-step .pos-txn-screen > .pos-grid-main {
     display: contents !important;
   }
 
@@ -6982,7 +6984,8 @@ canvas{
      last line — it would not reach the real last row here. `span N`
      works correctly either way, and 6 comfortably covers this column's
      handful of stacked cards with headroom to spare. */
-  .pos-theme.sales-two-step > .space-y-4 > .pos-grid-main > .pos-total-card-desktop {
+  .pos-theme.sales-two-step > .space-y-4 > .pos-grid-main > .pos-total-card-desktop,
+  .pos-theme.sales-two-step .pos-txn-screen > .pos-grid-main > .pos-total-card-desktop {
     display: block !important;
     grid-column: 2;
     grid-row: 1 / span 6;
@@ -7397,6 +7400,7 @@ canvas{
   /* 4. Never let the page itself scroll sideways. */
   .pos-theme.sales-two-step,
   .pos-theme.sales-two-step > .space-y-4,
+  .pos-theme.sales-two-step .pos-txn-screen,
   .pos-theme.sales-two-step .pos-card { min-width: 0; }
   .pos-theme.sales-two-step .pos-card { max-width: 100%; }
 }
@@ -7405,11 +7409,13 @@ canvas{
    other cards as one compact full-width row (title + big amount on the left,
    Sub Total / Discount / Round Off inline on the right). */
 @media (min-width: 768px) and (max-width: 1199px) {
-  .pos-theme.sales-two-step > .space-y-4 {
+  .pos-theme.sales-two-step > .space-y-4,
+  .pos-theme.sales-two-step .pos-txn-screen {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
-  .pos-theme.sales-two-step > .space-y-4 > .pos-grid-main > .pos-total-card-desktop {
+  .pos-theme.sales-two-step > .space-y-4 > .pos-grid-main > .pos-total-card-desktop,
+  .pos-theme.sales-two-step .pos-txn-screen > .pos-grid-main > .pos-total-card-desktop {
     order: -1;                 /* above Customer, Items, Billing Summary */
     grid-column: 1;
     grid-row: auto;

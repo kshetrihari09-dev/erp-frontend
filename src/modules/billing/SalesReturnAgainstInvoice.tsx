@@ -11,13 +11,16 @@
  *  invoices — is SalesReturnBilling, offered next to this one under "Against Sales Invoice".)
  */
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { Search, X, WifiOff, Send, FileText } from 'lucide-react'
+import { Search, WifiOff, FileText, User, Hash, CalendarDays, Wallet, ShoppingCart, CreditCard, RotateCcw, Receipt } from 'lucide-react'
 import { salesReturnsAPI } from '@/services/api'
 import useUIStore from '@/store/uiStore'
 import { useOffline } from '@/offline/OfflineProvider'
 import DateSystemInput from '@/components/shared/DateSystemInput'
 import FiscalYearHint, { useFiscalYearCheck } from '@/components/forms/FiscalYearHint'
-import { Button, Modal, Alert, Empty } from '@/components/ui'
+import { Button, Modal, Alert, Empty, Kbd } from '@/components/ui'
+import { FieldLabel, SummaryRow } from '@/components/shared/PosParts'
+import { useViewportWidth, isPhoneW, isDesktopW } from '@/hooks/useViewportWidth'
+import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { fmt } from '@/utils'
 import { formatDisplayDate } from '@/utils/dateSystem'
 import { type Settlement, type ReturnDetail, WRAP_PILL, SETTLE_LABEL, num, d10, errMsg, uuid } from './salesReturnShared'
@@ -30,7 +33,7 @@ interface InvoiceFull {
   id: string; invoice_no: string; date_ad: string; party_id?: string | null; party?: { name?: string } | null; net_total: number; due_amount: number
   returnable_value: number; previous_returns: { id: string; return_no: string; net_credit: number }[]; items: InvItem[]
 }
-interface Preview { totals: { goods: number; discount: number; tax: number; round_off: number; net_credit: number }; refundable: number; invoice_due: number; applied_if_adjusted: number }
+interface Preview { lines?: { sale_item_id: string; net: number }[]; totals: { goods: number; discount: number; tax: number; round_off: number; net_credit: number }; refundable: number; invoice_due: number; applied_if_adjusted: number }
 
 export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }: { active: boolean; onPosted?: (d: ReturnDetail) => void; onPrint?: (d: ReturnDetail) => void }) {
   const { success, error: toastError } = useUIStore()
@@ -52,6 +55,9 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState<ReturnDetail | null>(null)
+  const vw = useViewportWidth()
+  const wide = isDesktopW(vw)
+  const phone = isPhoneW(vw)   // phone ≤767 → compact rows; tablet + desktop keep the table, exactly like the Sales page
   const txn = useRef(uuid())
   const savingRef = useRef(false)
   const seq = useRef(0)
@@ -123,27 +129,37 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
     } catch (e) { toastError('Return not posted', errMsg(e, '')) } finally { savingRef.current = false; setSaving(false) }
   }
 
+
+  useKeyboardShortcuts([
+    { combo: 'f9', description: 'Review & post', handler: () => { if (canPost) setConfirmOpen(true) } },
+    { combo: 'f12', description: 'Review & post', handler: () => { if (canPost) setConfirmOpen(true) } },
+  ], { enabled: active && !!inv })
+
+  const t = preview?.totals
+  const lineCredit = (id: string) => preview?.lines?.find(l => l.sale_item_id === id)?.net
+  const itemCount = requested.length
+  const hint = `${requested.length === 0 ? 'Enter the quantity returned on at least one line. ' : ''}${anyOver ? 'Fix the quantities marked in red. ' : ''}`
+
   if (!active) return null
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pos-txn-screen">
       {!isOnline && <Alert type="warning" message={<span className="flex items-center gap-2"><WifiOff size={14} /> You are offline. A return is validated against the invoice on the server, so it can only be posted while you are online.</span>} />}
       {done && <Alert type="success" onClose={() => setDone(null)} message={<span className="flex items-center gap-3">Return <b>{done.return_no}</b> posted against <b>{done.invoice_no}</b> — credit {fmt(done.net_credit)}. <Button variant="secondary" size="sm" onClick={() => onPrint?.(done)}>Print</Button></span>} />}
 
       {!inv && (
-        <div className="pos-card space-y-3">
-          <div className="pos-card-title"><FileText size={14} className="text-brand" />Select the original sales invoice</div>
-          <div className="relative">
-            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-4)]" />
-            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Invoice no., customer name or phone…" aria-label="Search sales invoices"
-              className="w-full h-10 pl-8 pr-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-sm outline-none focus:border-brand" />
+        <div className="pos-card">
+          <div className="pos-card-title mb-4"><FileText size={14} className="text-brand" />Select the original sales invoice</div>
+          <div className="relative pos-cf-select-wrap">
+            <Search size={16} className="pos-cf-lead-icon" aria-hidden="true" />
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Invoice no., customer name or phone…" aria-label="Search sales invoices" className="erp-input pos-cf-select" />
           </div>
-          <div className="text-xs text-[var(--text-4)]">Only invoices that still have something left to return are listed.</div>
+          <div className="text-xs text-[var(--text-4)] mt-2 mb-3">Only invoices that still have something left to return are listed.</div>
           <div className="rounded-lg border border-[var(--border)] divide-y divide-[var(--border)] max-h-96 overflow-auto">
             {searching && <div className="px-3 py-3 text-sm text-[var(--text-4)]">Searching…</div>}
             {!searching && invoices.length === 0 && <Empty message="No returnable invoices found" />}
             {invoices.map(r => (
               <button key={r.id} type="button" disabled={loadingInv} onClick={() => pick(r)} data-testid="invoice-option"
-                className="w-full text-left px-3 py-2.5 hover:bg-[var(--surface-3)] flex justify-between gap-3">
+                className="w-full text-left px-3 py-3 hover:bg-[var(--surface-3)] flex justify-between gap-3" style={{ minHeight: 48 }}>
                 <span className="min-w-0">
                   <span className="font-semibold">{r.invoice_no}</span>
                   <span className="text-xs text-[var(--text-4)]"> · {formatDisplayDate(d10(r.date_ad), dateMode)}</span>
@@ -158,82 +174,218 @@ export default function SalesReturnAgainstInvoice({ active, onPosted, onPrint }:
 
       {inv && (
         <>
-          <div className="pos-card space-y-2">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="pos-card-title mb-0">Invoice {inv.invoice_no}</div>
-                <div className="text-xs text-[var(--text-3)]">{inv.party?.name || 'Walk-in'} · {formatDisplayDate(d10(inv.date_ad), dateMode)} · total {fmt(inv.net_total)} · outstanding {fmt(inv.due_amount)}</div>
-                {inv.previous_returns.length > 0 && <div className="text-xs text-[var(--text-4)]">Earlier returns: {inv.previous_returns.map(r => `${r.return_no} (${fmt(r.net_credit)})`).join(', ')}</div>}
+          {/* ROW 1 — invoice information + total credit (same grid as Sales) */}
+          <div className="pos-grid-main">
+            <div className="pos-card">
+              <div className="pos-card-title"><Receipt size={14} className="text-brand" />Invoice Information</div>
+              <div className="pos-accordion-body pos-accordion-body--open">
+                <div className="pos-customer-grid">
+                  <div className="pos-span2">
+                    <FieldLabel icon={<Hash size={11} />}>Original Invoice</FieldLabel>
+                    <div className="flex gap-2 items-stretch pos-cf-party-row">
+                      <div className="erp-input pos-readonly pos-cf-readonly flex-1"><span className="pos-cf-readonly-text font-semibold">{inv.invoice_no}</span></div>
+                      <button type="button" onClick={clearInvoice} className="pos-add-party-btn" title="Choose a different invoice" aria-label="Change invoice"><RotateCcw size={16} /></button>
+                    </div>
+                  </div>
+                  <div className="pos-span2 pos-cf-quad">
+                    <div className="pos-cf-field pos-cf-address">
+                      <FieldLabel icon={<User size={11} />}>Customer</FieldLabel>
+                      <div className="erp-input pos-readonly pos-cf-readonly"><span className="pos-cf-readonly-text">{inv.party?.name || 'Walk-in'}</span></div>
+                    </div>
+                    <div className="pos-cf-field pos-cf-pan">
+                      <FieldLabel icon={<CalendarDays size={11} />}>Invoice Date</FieldLabel>
+                      <div className="erp-input pos-readonly pos-cf-readonly"><span className="pos-cf-readonly-text">{formatDisplayDate(d10(inv.date_ad), dateMode)}</span></div>
+                    </div>
+                    <div className="pos-cf-field pos-cf-phone">
+                      <FieldLabel icon={<Wallet size={11} />}>Outstanding</FieldLabel>
+                      <div className="erp-input pos-readonly pos-cf-readonly"><span className="pos-cf-readonly-text">{fmt(inv.due_amount)}</span></div>
+                    </div>
+                    <div className="pos-cf-field pos-cf-date">
+                      <FieldLabel icon={<CalendarDays size={11} />}>Return Date</FieldLabel>
+                      <div className="pos-cf-date-wrap">
+                        <DateSystemInput id="ai-date" className="erp-input pos-cf-date-input" valueAD={date} onChangeAD={setDate} min={d10(inv.date_ad)} />
+                        <CalendarDays size={14} className="pos-cf-trailing-icon pos-cf-date-icon" aria-hidden="true" />
+                      </div>
+                      <FiscalYearHint check={fyCheck} />
+                    </div>
+                  </div>
+                </div>
+                <div className="text-xs text-[var(--text-3)] mt-3">Invoice total {fmt(inv.net_total)}{inv.previous_returns.length > 0 ? ` · Earlier returns: ${inv.previous_returns.map(r => `${r.return_no} (${fmt(r.net_credit)})`).join(', ')}` : ''}</div>
               </div>
-              <Button variant="ghost" size="sm" icon={<X size={13} />} onClick={clearInvoice}>Change invoice</Button>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead><tr className="text-xs text-[var(--text-4)] text-left"><th className="py-1.5">Product</th><th>Batch</th><th className="text-right">Sold</th><th className="text-right">Returned</th><th className="text-right">Can return</th><th className="text-right">Rate</th><th className="text-right w-28">Return qty</th></tr></thead>
-                <tbody>
-                  {inv.items.map(i => {
-                    const over = overLimit(i)
-                    return (
-                      <tr key={i.id} className="border-t border-[var(--border)]" data-testid="invoice-line">
-                        <td className="py-2">{i.product_name}{i.expired && <span className="ml-1 text-[10px] text-amber-600">expired batch</span>}</td>
-                        <td className="text-xs text-[var(--text-3)]">{i.batch_no || '—'}</td>
-                        <td className="text-right">{num(i.sold_qty)}</td><td className="text-right">{num(i.returned_qty)}</td>
-                        <td className="text-right font-semibold">{num(i.remaining_qty)}</td>
-                        <td className="text-right pr-3">{fmt(i.rate)}{i.discount_pct ? <span className="text-[10px] text-[var(--text-4)]"> −{i.discount_pct}%</span> : null}</td>
-                        <td className="text-right">
-                          <input inputMode="decimal" aria-label={`Return quantity of ${i.product_name}`} disabled={i.remaining_qty <= 0}
-                            className={`erp-input text-right ${over ? 'border-red-500' : ''}`} value={qty[i.id] ?? ''} placeholder="0"
-                            onChange={e => setQty(s => ({ ...s, [i.id]: e.target.value }))} />
-                          {over && <div className="text-[10px] text-red-600" role="alert">Only {num(i.remaining_qty)} left to return</div>}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+
+            <div className="pos-total-card pos-total-card-desktop">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-brand/80 mb-2">Total Credit</div>
+              <div className="pos-total-amount" data-testid="invoice-net-credit">{fmt(netCredit)}</div>
+              {previewErr && <div className="text-xs text-red-600 mt-2" role="alert">{previewErr}</div>}
+              <div className="w-full mt-4 space-y-0.5">
+                <SummaryRow label="Goods" value={fmt(t?.goods ?? 0)} />
+                <SummaryRow label="Discount reversed" value={`-${fmt(t?.discount ?? 0)}`} muted={!t?.discount} />
+                <SummaryRow label="VAT incl." value={fmt(t?.tax ?? 0)} muted={!t?.tax} />
+                <SummaryRow label="Round Off" value={`${(t?.round_off ?? 0) >= 0 ? '+' : '-'}${fmt(Math.abs(t?.round_off ?? 0))}`} muted={!t?.round_off} />
+                <SummaryRow label="Net Credit" value={fmt(netCredit)} highlight large />
+              </div>
             </div>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="pos-card space-y-3">
-              <div className="pos-card-title">Settlement</div>
-              <div className="flex flex-wrap gap-2">
-                {(['adjust', 'cash_refund', 'bank_refund'] as Settlement[]).filter(k => !(walkinInvoice && k === 'adjust')).map(k => (
-                  <button key={k} type="button" aria-pressed={settlement === k} onClick={() => { setSettlement(k); setRefundAmt('') }} style={WRAP_PILL} className={`pos-mode-pill ${settlement === k ? 'pos-mode-pill--active' : ''}`}>{SETTLE_LABEL[k]}</button>
-                ))}
+          {/* RETURN ITEMS */}
+          <div className="pos-card pos-items-card">
+            <div className="flex items-center justify-between mb-4 pos-invoice-header">
+              <div className="pos-card-title"><ShoppingCart size={14} className="text-brand" />Return Items</div>
+              <div className="pos-kbd-hints flex items-center gap-3 text-xs text-[var(--text-4)]" title="F12 Review & post">
+                <span className="flex items-center gap-1"><Kbd>Tab</Kbd> Next field</span>
+                <span className="flex items-center gap-1"><Kbd>F12</Kbd> Post</span>
               </div>
-              {isRefund && !walkinInvoice && (
-                <div>
-                  <label className="text-xs font-semibold text-[var(--text-3)]" htmlFor="ai-refund">Refund amount</label>
-                  <input id="ai-refund" inputMode="decimal" className="erp-input text-right" placeholder={netCredit ? String(netCredit) : '0.00'} value={refundAmt} onChange={e => setRefundAmt(e.target.value)} />
-                  {refundBad && <div className="text-xs text-red-600 mt-1">Refund must be more than 0, at most the credit value, and no more than the customer is owed ({preview ? fmt(preview.refundable) : '—'}).</div>}
+            </div>
+
+            {!phone ? (
+              <>
+                <div className="pos-table-wrap pos-desktop-only">
+                  <table className="pos-table">
+                    <thead><tr>
+                      <th style={{ minWidth: 170, textAlign: 'left' }}>Product / Particular</th><th style={{ minWidth: 90, textAlign: 'left' }}>Batch</th>
+                      {wide && <><th style={{ width: 64, textAlign: 'right' }}>Sold</th><th style={{ width: 76, textAlign: 'right' }}>Returned</th></>}
+                      <th style={{ width: 84, textAlign: 'right' }}>Can Return</th>
+                      <th style={{ width: 80, textAlign: 'right' }}>Rate</th><th style={{ width: 60, textAlign: 'right' }}>Disc%</th>
+                      <th style={{ width: 84 }}>Return Qty</th><th style={{ width: 88, textAlign: 'right' }}>Credit</th>
+                    </tr></thead>
+                    <tbody>
+                      {inv.items.map(i => {
+                        const over = overLimit(i); const net = lineCredit(i.id)
+                        return (
+                          <tr key={i.id} data-testid="invoice-line" style={{ verticalAlign: 'top' }}>
+                            <td>
+                              <div className="font-medium text-sm">{i.product_name}{i.expired && <span className="ml-1 text-[10px] text-amber-600">expired batch</span>}</div>
+                              {!wide && <div className="text-[11px] text-[var(--text-4)]">sold {num(i.sold_qty)} · returned {num(i.returned_qty)}</div>}
+                            </td>
+                            <td className="pos-cell-display">{i.batch_no || '—'}</td>
+                            {wide && <><td className="pos-cell-display pos-cell-display--right">{num(i.sold_qty)}</td>
+                            <td className="pos-cell-display pos-cell-display--right">{num(i.returned_qty)}</td></>}
+                            <td className="pos-cell-display pos-cell-display--right pos-cell-display--bold">{num(i.remaining_qty)}</td>
+                            <td className="pos-cell-display pos-cell-display--right">{fmt(i.rate)}</td>
+                            <td className="pos-cell-display pos-cell-display--right">{i.discount_pct ? i.discount_pct : <span className="text-[var(--text-4)]">—</span>}</td>
+                            <td>
+                              <input inputMode="decimal" aria-label={`Return quantity of ${i.product_name}`} disabled={i.remaining_qty <= 0}
+                                className={`pos-cell-input pos-cell-num ${over ? 'border-red-500' : ''}`} value={qty[i.id] ?? ''} placeholder="0"
+                                onChange={e => setQty(st => ({ ...st, [i.id]: e.target.value }))} />
+                              {over && <div className="text-[10px] text-red-600" role="alert">Only {num(i.remaining_qty)} left to return</div>}
+                            </td>
+                            <td className="pos-cell-display pos-cell-display--right pos-cell-display--bold">{net != null ? fmt(net) : <span className="text-[var(--text-4)]">—</span>}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              )}
-              <div>
-                <label className="text-xs font-semibold text-[var(--text-3)]" htmlFor="ai-date">Return date</label>
-                <DateSystemInput id="ai-date" className="erp-input" valueAD={date} onChangeAD={setDate} min={d10(inv.date_ad)} />
-                <FiscalYearHint check={fyCheck} />
+                <div className="hidden md:flex items-center justify-end mt-3 pos-desktop-only">
+                  <div className="pos-subtotal"><span className="pos-subtotal-label">Total Credit</span><span className="pos-subtotal-value">{preview ? fmt(netCredit) : '—'}</span></div>
+                </div>
+              </>
+            ) : (
+              <div className="pos-mobile-items pmic-table">
+                <div className="pmic-thead" aria-hidden="true">
+                  <div className="pmic-th pmic-th-product">Product</div><div className="pmic-th">Qty</div><div className="pmic-th">Disc%</div>
+                  <div className="pmic-th">Rate</div><div className="pmic-th">Credit</div><div className="pmic-th pmic-th-action" />
+                </div>
+                {inv.items.map(i => {
+                  const over = overLimit(i); const net = lineCredit(i.id)
+                  return (
+                    <div key={i.id} data-testid="invoice-line" className="pmic-row2">
+                      <div className="pmic-row2-product">
+                        <div style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.product_name}</div>
+                        <div className="text-[10.5px] text-[var(--text-4)]">{i.batch_no || '—'} · sold {num(i.sold_qty)} · returned {num(i.returned_qty)} · can return <b className="text-[var(--text-3)]">{num(i.remaining_qty)}</b>{i.expired && <span className="ml-1 text-amber-600">expired batch</span>}</div>
+                        {over && <div className="text-[10.5px] text-red-600" role="alert">Only {num(i.remaining_qty)} left to return</div>}
+                      </div>
+                      <input inputMode="decimal" aria-label={`Return quantity of ${i.product_name}`} disabled={i.remaining_qty <= 0} className={`pmic-row2-input ${over ? 'border-red-500' : ''}`} value={qty[i.id] ?? ''} placeholder="0"
+                        onChange={e => setQty(st => ({ ...st, [i.id]: e.target.value }))} />
+                      <div className="pmic-row2-amount" style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{i.discount_pct ? i.discount_pct : '—'}</div>
+                      <div className="pmic-row2-amount" style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{fmt(i.rate)}</div>
+                      <div className="pmic-row2-amount">{net != null ? fmt(net) : '—'}</div>
+                      <span />
+                    </div>
+                  )
+                })}
               </div>
-              <div>
-                <label className="text-xs font-semibold text-[var(--text-3)]" htmlFor="ai-narr">Narration (optional)</label>
-                <input id="ai-narr" className="erp-input" value={narration} maxLength={500} onChange={e => setNarration(e.target.value)} />
-              </div>
-            </div>
-            <div className="pos-card space-y-2">
-              <div className="pos-card-title">Credit</div>
-              {previewErr && <div className="text-xs text-red-600" role="alert">{previewErr}</div>}
-              <div className="text-sm space-y-1">
-                <div className="flex justify-between"><span>Goods</span><span>{preview ? fmt(preview.totals.goods) : '—'}</span></div>
-                <div className="flex justify-between"><span>Discount reversed</span><span>{preview ? fmt(preview.totals.discount) : '—'}</span></div>
-                <div className="flex justify-between"><span>VAT</span><span>{preview ? fmt(preview.totals.tax) : '—'}</span></div>
-                <div className="flex justify-between"><span>Round off</span><span>{preview ? fmt(preview.totals.round_off) : '—'}</span></div>
-                <div className="flex justify-between text-base font-bold border-t border-[var(--border)] pt-1"><span>Net credit</span><span data-testid="invoice-net-credit">{preview ? fmt(preview.totals.net_credit) : '—'}</span></div>
-                {preview && settlement === 'adjust' && inv.party_id && <div className="text-xs text-[var(--text-3)]">{fmt(Math.min(preview.applied_if_adjusted, netCredit))} reduces this invoice's outstanding; any balance stays as customer credit.</div>}
-              </div>
-              <div className="pt-2"><Button variant="primary" icon={<Send size={14} />} disabled={!canPost} onClick={() => setConfirmOpen(true)}>Post Return</Button></div>
-              {!canPost && inv && <div className="text-xs text-[var(--text-4)]">{requested.length === 0 ? 'Enter the quantity returned on at least one line. ' : ''}{anyOver ? 'Fix the quantities marked in red. ' : ''}</div>}
-            </div>
+            )}
+            {previewErr && phone && <div className="mt-3 text-xs text-red-600" role="alert">{previewErr}</div>}
           </div>
+
+          {/* mobile credit summary */}
+          <div className="pos-card pos-mobile-only">
+            <div className="pos-card-title mb-3"><span aria-hidden="true" style={{ fontSize: 14 }}>🧾</span> Credit Summary</div>
+            <SummaryRow label="Goods" value={fmt(t?.goods ?? 0)} />
+            <SummaryRow label="Discount reversed" value={`-${fmt(t?.discount ?? 0)}`} muted={!t?.discount} />
+            <SummaryRow label="VAT incl." value={fmt(t?.tax ?? 0)} muted={!t?.tax} />
+            <SummaryRow label="Round Off" value={`${(t?.round_off ?? 0) >= 0 ? '+' : '-'}${fmt(Math.abs(t?.round_off ?? 0))}`} muted={!t?.round_off} />
+            <SummaryRow label="Net Credit" value={fmt(netCredit)} highlight large />
+          </div>
+
+          {/* SETTLEMENT SUMMARY */}
+          <div className="pos-card">
+            <div className="pos-card-title mb-4"><CreditCard size={14} className="text-brand" />Settlement Summary</div>
+            <div className="pos-billing-grid">
+              <div className="pos-summary-block">
+                <div className="pos-summary-block-icon" style={{ background: '#fef3c7' }}>
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 8h12M8 2v12" stroke="#d97706" strokeWidth="1.5" strokeLinecap="round" /></svg>
+                </div>
+                <div className="space-y-2 w-full">
+                  <FieldLabel icon={<CreditCard size={11} />}>Settlement</FieldLabel>
+                  <div className="flex flex-wrap gap-2">
+                    {(['adjust', 'cash_refund', 'bank_refund'] as Settlement[]).filter(k => !(walkinInvoice && k === 'adjust')).map(k => (
+                      <button key={k} type="button" aria-pressed={settlement === k} onClick={() => { setSettlement(k); setRefundAmt('') }} style={WRAP_PILL} className={`pos-mode-pill ${settlement === k ? 'pos-mode-pill--active' : ''}`}>{SETTLE_LABEL[k]}</button>
+                    ))}
+                  </div>
+                  {preview && settlement === 'adjust' && inv.party_id && <div className="text-xs text-[var(--text-3)]">{fmt(Math.min(preview.applied_if_adjusted, netCredit))} reduces this invoice's outstanding; any balance stays as customer credit.</div>}
+                </div>
+              </div>
+              <div className="pos-summary-block">
+                <div className="pos-summary-block-icon" style={{ background: '#f0fdf4' }}>
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="#16a34a" strokeWidth="1.5" /><path d="M8 5v1.5M8 9.5V11" stroke="#16a34a" strokeWidth="1.2" strokeLinecap="round" /></svg>
+                </div>
+                <div className="space-y-2 w-full">
+                  {isRefund && !walkinInvoice ? (
+                    <>
+                      <label className="text-[10px] font-bold uppercase tracking-wide text-[var(--text-4)] block" htmlFor="ai-refund">Refund amount</label>
+                      <input id="ai-refund" inputMode="decimal" className={`erp-input pmic-billing-input text-right ${refundBad ? 'border-red-500' : ''}`} placeholder={netCredit ? String(netCredit) : '0.00'} value={refundAmt} onChange={e => setRefundAmt(e.target.value)} />
+                      {refundBad && <div className="text-xs text-red-600">Refund must be more than 0, at most the credit value, and no more than the customer is owed ({preview ? fmt(preview.refundable) : '—'}).</div>}
+                    </>
+                  ) : (
+                    <div className="text-xs text-[var(--text-3)]">{walkinInvoice ? 'A walk-in has no account — the full credit is paid out as a refund.' : 'Adjusted against the customer’s account. No money moves.'}</div>
+                  )}
+                </div>
+              </div>
+            </div>
+            <label className="text-xs text-[var(--text-3)] flex flex-col gap-1 mt-3" htmlFor="ai-narr">Narration (optional)
+              <input id="ai-narr" className="erp-input" value={narration} maxLength={500} onChange={e => setNarration(e.target.value)} />
+            </label>
+            {!canPost && hint && <div className="mt-3 text-xs text-[var(--text-4)]">{hint}</div>}
+          </div>
+
+          {/* ACTIONS — desktop / tablet */}
+          {!phone && (
+            <div className="pos-desktop-actions flex items-center justify-between pt-1 pb-2">
+              <button type="button" onClick={clearInvoice} className="pos-action-btn pos-action-btn--clear" title="Choose a different invoice"><RotateCcw size={14} /> Change Invoice</button>
+              <button type="button" onClick={() => setConfirmOpen(true)} disabled={!canPost} className="pos-action-btn pos-action-btn--post" title="Review & post (F12)">
+                {saving ? <span className="pos-spinner" /> : <FileText size={14} />}Post Return
+              </button>
+            </div>
+          )}
+
+          {/* ACTIONS — phone sticky bar */}
+          {phone && (
+            <div className="pos-mobile-actionbar">
+              <div className="pma-row">
+                <button type="button" className="pma-draft" onClick={clearInvoice} title="Change invoice" aria-label="Change invoice"><RotateCcw size={20} /></button>
+                <button type="button" className="pma-post" onClick={() => setConfirmOpen(true)} disabled={!canPost}>
+                  <span className="pma-stack">
+                    <span className="pma-stack-label"><FileText size={14} /> Review &amp; Post →</span>
+                    <span className="pma-stack-sub">{itemCount} item{itemCount === 1 ? '' : 's'} • {fmt(netCredit)}</span>
+                  </span>
+                </button>
+              </div>
+              {!isOnline && <div className="pma-offline-pill"><span className="pma-offline-dot" aria-hidden="true" />Offline – returns can only be posted online</div>}
+            </div>
+          )}
         </>
       )}
 

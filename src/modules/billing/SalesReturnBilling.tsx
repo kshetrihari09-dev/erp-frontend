@@ -28,6 +28,8 @@ import DateSystemInput from '@/components/shared/DateSystemInput'
 import { PrintPreviewModal } from '@/components/print'
 import type { PrintData } from '@/components/print'
 import { Button, Modal, Alert, Kbd } from '@/components/ui'
+import { FieldLabel, SummaryRow } from '@/components/shared/PosParts'
+import CustomerSelect from '@/components/forms/CustomerSelect'
 import { playSuccessBeep, playErrorBeep } from '@/utils/beep'
 import { salesReturnsAPI, partiesAPI } from '@/services/api'
 import { useOffline } from '@/offline/OfflineProvider'
@@ -45,25 +47,6 @@ const WALKIN = '__walkin__'
 
 interface ReturnRow { _id: number; product_id: string; product_name: string; qty: string; batch_no: string }
 type Flash = { type: 'danger' | 'info'; msg: string } | { type: 'success'; info: TransactionSuccessInfo }
-
-function FieldLabel({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wider mb-1.5">
-      <span className="text-[var(--text-4)]">{icon}</span>{children}
-    </label>
-  )
-}
-
-function SummaryRow({ label, value, highlight = false, muted = false, large = false }: {
-  label: string; value: string; highlight?: boolean; muted?: boolean; large?: boolean
-}) {
-  return (
-    <div className={`flex items-center justify-between py-2 ${highlight ? 'border-t-2 border-[var(--border)] mt-1 pt-3' : ''}`}>
-      <span className={`text-xs font-semibold uppercase tracking-wide ${muted ? 'text-[var(--text-4)]' : 'text-[var(--text-3)]'}`}>{label}</span>
-      <span className={`font-bold tabular-nums ${large ? 'text-xl text-brand' : highlight ? 'text-base text-brand' : 'text-sm text-[var(--text)]'}`}>{value}</span>
-    </div>
-  )
-}
 
 const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.filter(Boolean) as string[])]
 
@@ -102,6 +85,8 @@ export default function SalesReturnBilling({ active, onPosted }: { active: boole
   const isWalkin = customerId === WALKIN
   const partyId = customerId && !isWalkin ? customerId : ''
   const customer = customers.find(c => c.id === customerId)
+  // same searchable control as the Sales page; the walk-in choice is a synthetic first entry
+  const customerOptions = useMemo(() => [{ id: WALKIN, name: 'Walk-in / cash customer (no account)', code: '' } as Party, ...customers], [customers])
 
   useEffect(() => { partiesAPI.customers({ limit: 500 }).then(r => setCustomers((r.data?.data || []) as Party[])).catch(() => {}) }, [])
   useEffect(() => { unifiedInputRef.current?.focus(); return () => { if (flashTimer.current) clearTimeout(flashTimer.current) } }, [])
@@ -307,11 +292,8 @@ export default function SalesReturnBilling({ active, onPosted }: { active: boole
                 <div className="flex gap-2 items-stretch pos-cf-party-row">
                   <div className="relative flex-1 pos-cf-select-wrap">
                     <User size={16} className="pos-cf-lead-icon" aria-hidden="true" />
-                    <select id="pos-customer-select" aria-label="Customer" className="erp-input pos-select pos-cf-select" value={customerId} onChange={e => pickCustomer(e.target.value)}>
-                      <option value="">Select a customer…</option>
-                      <option value={WALKIN}>Walk-in / cash customer (no account)</option>
-                      {customers.map(c => <option key={c.id} value={c.id}>{c.code ? `${c.code} - ` : ''}{c.name}</option>)}
-                    </select>
+                    <CustomerSelect id="pos-customer-select" className="erp-input pos-select pos-cf-select" required
+                      customers={customerOptions} value={customerId} onChange={pickCustomer} />
                     <ChevronDown size={13} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-4)] pos-cf-chevron" />
                   </div>
                 </div>

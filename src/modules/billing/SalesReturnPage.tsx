@@ -275,7 +275,7 @@ export default function SalesReturnPage() {
       <Tabs tabs={[{ id: 'new', label: 'New Return', icon: <FilePlus size={14} /> }, { id: 'all', label: 'All Returns', icon: <List size={14} /> }]} active={tab} onChange={setTab} />
 
       {/* the three entry screens stay mounted (hidden when not shown) so a half-entered return is never lost by switching mode or tab */}
-      <div hidden={!onNew} className="space-y-3">
+      <div hidden={!onNew} className="space-y-4">
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Return mode">
           <button type="button" aria-pressed={mode === 'invoice'} onClick={() => setMode('invoice')} style={WRAP_PILL} className={`pos-mode-pill ${mode === 'invoice' ? 'pos-mode-pill--active' : ''}`}>Against Sales Invoice</button>
           <button type="button" aria-pressed={mode === 'direct'} onClick={() => setMode('direct')} style={WRAP_PILL} className={`pos-mode-pill ${mode === 'direct' ? 'pos-mode-pill--active' : ''}`}>Direct Sales Return (Without Original Invoice)</button>

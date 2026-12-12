@@ -70,6 +70,7 @@ import { getSaleLock, friendlyProtectionError } from './salesProtection'
 import { parseHandoff } from '../retail/retailBasket'
 import { useSensitiveConfirm } from '@/modules/settings/hooks/useSensitiveConfirm'
 import UpdatePartyModal from './UpdatePartyModal'
+import { FieldLabel, SummaryRow } from '@/components/shared/PosParts'
 
 const LIMIT = 20
 
@@ -83,15 +84,6 @@ type Flash =
   | { type: 'success'; info: TransactionSuccessInfo }
 
 /* ── FieldLabel — IDENTICAL to original ─────────────────────────────────── */
-function FieldLabel({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wider mb-1.5">
-      <span className="text-[var(--text-4)]">{icon}</span>
-      {children}
-    </label>
-  )
-}
-
 /* ── Auto-scroll a focused field into view on mobile ─────────────────────
    The Android on-screen keyboard resizes the viewport AFTER layout, so a
    scrollIntoView called synchronously on focus often runs before the
@@ -108,23 +100,6 @@ function scrollFocusedIntoView(e: React.FocusEvent<HTMLElement>) {
 }
 
 /* ── SummaryRow — IDENTICAL to original ─────────────────────────────────── */
-function SummaryRow({
-  label, value, highlight = false, muted = false, large = false,
-}: {
-  label: string; value: string; highlight?: boolean; muted?: boolean; large?: boolean
-}) {
-  return (
-    <div className={`flex items-center justify-between py-2 ${highlight ? 'border-t-2 border-[var(--border)] mt-1 pt-3' : ''}`}>
-      <span className={`text-xs font-semibold uppercase tracking-wide ${muted ? 'text-[var(--text-4)]' : 'text-[var(--text-3)]'}`}>
-        {label}
-      </span>
-      <span className={`font-bold tabular-nums ${large ? 'text-xl text-brand' : highlight ? 'text-base text-brand' : 'text-sm text-[var(--text)]'}`}>
-        {value}
-      </span>
-    </div>
-  )
-}
-
 /* ═══════════════════════════════════════════════════════════════════════════
    MAIN PAGE
 ═══════════════════════════════════════════════════════════════════════════ */
