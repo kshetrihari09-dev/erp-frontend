@@ -165,7 +165,7 @@ export default function ReminderAlarmWatcher() {
       className="fixed pointer-events-none"
       style={{
         top:  'calc(env(safe-area-inset-top, 0px) + 8px)',
-        left: 'calc(env(safe-area-inset-left, 0px) + 8px)',
+        right: 'calc(env(safe-area-inset-right, 0px) - 8px)',
         width: 'min(300px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 16px))',
         zIndex: Z.toast,
       }}
