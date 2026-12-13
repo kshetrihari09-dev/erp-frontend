@@ -220,11 +220,11 @@ function AllReturns({ refreshKey, onEditDraft, onChanged }: { refreshKey: number
             {view.detail.status === 'cancelled' && <div className="text-xs text-red-600">Cancelled{view.detail.voided_at ? ` on ${formatDisplayDate(d10(view.detail.voided_at), dateMode)}` : ''}{view.detail.void_reason ? `: ${view.detail.void_reason}` : ''}</div>}
             <div className="rounded-lg border border-[var(--border)] divide-y divide-[var(--border)]">
               {view.detail.items.map(i => (
-                <div key={i.id} className="flex justify-between gap-2 px-3 py-1.5"><span className="truncate">{i.product_name} <span className="text-[var(--text-4)]">· {i.batch_no || '—'}</span></span><span className="whitespace-nowrap">{num(i.qty)} × {fmt(i.rate)} → <b>{fmt(i.net_amount)}</b></span></div>
+                <div key={i.id} className="flex justify-between gap-2 px-3 py-1.5"><span className="truncate">{i.product_name} <span className="text-[var(--text-4)]">· {i.batch_no || '—'}</span></span><span className="whitespace-nowrap">{num(i.qty)}{num(i.bonus) > 0 ? ` + ${num(i.bonus)} bonus` : ''} × {fmt(i.rate)}{num(i.cc_amount) > 0 ? ` + C.C ${fmt(i.cc_amount)}` : ''} → <b>{fmt(i.net_amount)}</b></span></div>
               ))}
             </div>
             <div className="grid grid-cols-2 gap-1 text-xs text-[var(--text-3)]">
-              <span>Goods {fmt(view.detail.goods_amount)}</span><span>Discount reversed {fmt(view.detail.discount_amount)}</span>
+              <span>Goods {fmt(view.detail.goods_amount)}</span><span>Discount reversed {fmt(view.detail.discount_amount)}</span><span>C.C Charge {fmt(view.detail.cc_amount)}</span>
               <span>VAT {fmt(view.detail.tax_amount)}</span><span>Round off {fmt(view.detail.round_off)}</span>
             </div>
             <div className="flex justify-between text-base font-bold"><span>Net credit</span><span>{fmt(view.detail.net_credit)}</span></div>

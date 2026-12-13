@@ -349,7 +349,8 @@ export default function SalesReturnBilling({ active, onPosted }: { active: boole
           <div className="w-full mt-4 space-y-0.5">
             <SummaryRow label="Goods (orig. rate)" value={fmt(totals?.goods ?? 0)} />
             <SummaryRow label="Discount" value={`-${fmt(totals?.discount ?? 0)}`} muted={!totals?.discount} />
-            <SummaryRow label="VAT incl." value={fmt(totals?.tax ?? 0)} muted={!totals?.tax} />
+            <SummaryRow label="C.C Charge" value={fmt(totals?.cc ?? 0)} muted={!totals?.cc} />
+<SummaryRow label="VAT incl." value={fmt(totals?.tax ?? 0)} muted={!totals?.tax} />
             <SummaryRow label="Round Off" value={`${(totals?.round_off ?? 0) >= 0 ? '+' : '-'}${fmt(Math.abs(totals?.round_off ?? 0))}`} muted={!totals?.round_off} />
             <SummaryRow label="Net Credit" value={fmt(netCredit)} highlight large />
           </div>
@@ -458,7 +459,8 @@ export default function SalesReturnBilling({ active, onPosted }: { active: boole
         <div className="pos-card-title mb-3"><span aria-hidden="true" style={{ fontSize: 14 }}>🧾</span> Credit Summary</div>
         <SummaryRow label="Goods (orig. rate)" value={fmt(totals?.goods ?? 0)} />
         <SummaryRow label="Discount" value={`-${fmt(totals?.discount ?? 0)}`} muted={!totals?.discount} />
-        <SummaryRow label="VAT incl." value={fmt(totals?.tax ?? 0)} muted={!totals?.tax} />
+        <SummaryRow label="C.C Charge" value={fmt(totals?.cc ?? 0)} muted={!totals?.cc} />
+<SummaryRow label="VAT incl." value={fmt(totals?.tax ?? 0)} muted={!totals?.tax} />
         <SummaryRow label="Round Off" value={`${(totals?.round_off ?? 0) >= 0 ? '+' : '-'}${fmt(Math.abs(totals?.round_off ?? 0))}`} muted={!totals?.round_off} />
         <SummaryRow label="Net Credit" value={fmt(netCredit)} highlight large />
       </div>

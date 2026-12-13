@@ -133,6 +133,16 @@ describe('viewing, printing and cancelling', () => {
     expect(await screen.findByText('INV-7', { selector: 'b' })).toBeTruthy()
   })
 
+  test('the detail breakdown includes the C.C charge and shows the returned bonus, so it adds up to the net credit', async () => {
+    h.api.detail = vi.fn(() => Promise.resolve({ data: { data: { id: 'r2', return_no: 'SR-2', return_type: 'direct', status: 'posted', invoice_no: null, return_reason: 'Damaged', party_name: 'Delta Medical',
+      return_date: '2026-06-02', goods_amount: 1000, discount_amount: 0, cc_amount: 20, tax_amount: 0, round_off: 0, net_credit: 1020, settlement: 'adjust',
+      items: [{ id: 'i1', product_name: 'Paracetamol 500', batch_no: 'B1', qty: 10, bonus: 2, rate: 100, cc_amount: 20, net_amount: 1020 }] } } }))
+    renderPage(); await gotoAll()
+    fireEvent.click(tbl().getAllByRole('button', { name: /View/ })[1])
+    expect(await screen.findByText('C.C Charge 20')).toBeTruthy()
+    expect(screen.getByText(/10 \+ 2 bonus × 100 \+ C\.C 20/)).toBeTruthy()
+  })
+
   test('both kinds of posted return can be cancelled: a reason (3+ characters) is required, then the server is called and the list refreshes', async () => {
     for (const idx of [0, 1]) {                                                       // 0 = invoice return, 1 = direct return
       h.api.cancel.mockClear(); h.api.list.mockClear()
