@@ -21,7 +21,7 @@ function ModePill({ mode }: { mode?: string }) {
   )
 }
 
-const PAGE_SIZE = 8
+const PAGE_SIZE = 12
 const STATUSES = [{ id: '', label: 'All' }, { id: 'active', label: 'Active' }, { id: 'returned', label: 'Returned' }, { id: 'cancelled', label: 'Cancelled' }]
 
 function useDebounced<T>(value: T, ms = 300) {
