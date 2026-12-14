@@ -3,22 +3,19 @@
  *
  * Route: /sales-returns   (unchanged)
  *
- *   - New Return  → two modes:
- *       Against Sales Invoice   (a) pick one original invoice (SalesReturnAgainstInvoice), or
- *                               (b) customer + products, the server matching each unit to the customer's real earlier sale
- *                                   (SalesReturnBilling — the original screen, unchanged);
- *       Direct (No Invoice)     customer or walk-in + products from the product master, batch, qty, return rate
- *                               (SalesReturnDirect) — recorded as return_type 'direct', never linked to an invoice.
+ *   - New Return  → one Direct Sales Return form (SalesReturnDirect): existing customer (required) + products from the
+ *                   product master, batch, qty, return rate. Recorded as return_type 'direct', never linked to an invoice.
  *   - All Returns → searchable / filterable / paginated list (type, status, drafts), view detail, print / reprint,
- *                   cancel a posted return, edit / delete a draft
+ *                   cancel a posted return, edit / delete a draft.
+ *                   Older invoice-linked and walk-in returns are still listed, viewed, printed and cancelled here.
  *
  * The page never decides money: pricing, tax, rounding, returnable quantity, batch restore, settlement
  * limits and voucher numbers all come from the backend (services/salesReturnService.js).
  */
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { RotateCcw, FilePlus, List, Search, X, Printer, Eye, Ban, Pencil, Trash2 } from 'lucide-react'
-import { salesReturnsAPI, partiesAPI } from '@/services/api'
+import { FilePlus, List, Search, Printer, Eye, Ban, Pencil, Trash2 } from 'lucide-react'
+import { salesReturnsAPI } from '@/services/api'
 import useUIStore from '@/store/uiStore'
 import { Button, Tabs, Badge, Pagination, SkeletonRows, Empty, Modal } from '@/components/ui'
 import { DateRangeFilter } from '@/components/ui/DateRangePopup'
@@ -26,15 +23,14 @@ import { PrintPreviewModal } from '@/components/print'
 import type { PrintData } from '@/components/print'
 import { formatDisplayDate } from '@/utils/dateSystem'
 import { fmt } from '@/utils'
-import SalesReturnBilling from './SalesReturnBilling'
 import SalesReturnDirect from './SalesReturnDirect'
-import SalesReturnAgainstInvoice from './SalesReturnAgainstInvoice'
 import { CustomerPicker, type CustomerOpt } from './SalesReturnCustomerPicker'
-import { type Settlement, type ReturnDetail, type ReturnType, type ReturnStatus, WRAP_PILL, SETTLE_LABEL, RETURN_TYPE_LABEL, NO_INVOICE_TEXT, num, d10, errMsg, settlementText, returnToPrintData } from './salesReturnShared'
+import { type Settlement, type ReturnDetail, type ReturnType, type ReturnStatus, SETTLE_LABEL, NO_INVOICE_TEXT, num, d10, errMsg, settlementText, returnToPrintData } from './salesReturnShared'
 
 export { returnToPrintData }
 
 const LIMIT = 20
+const NO_CUSTOMER = 'No customer'
 // ─── All Returns ─────────────────────────────────────────────────────────────────
 interface ListRow {
   id: string; voucher_no: string; voucher_date: string; narration?: string; total_amount: number; status: string
@@ -127,6 +123,7 @@ function AllReturns({ refreshKey, onEditDraft, onChanged }: { refreshKey: number
     try { await salesReturnsAPI.deleteDirectDraft(r.sales_return_id); setView(null); onChanged() } catch (e) { error('Could not delete the draft', errMsg(e, '')) }
   }
   const isDraft = (r: ListRow) => r.return_status === 'draft'
+  const partyLabel = (r: ListRow) => r.party_name || (isDraft(r) ? NO_CUSTOMER : 'Walk-in')   // 'Walk-in' = historical returns only
   const canCancel = (r: ListRow, d: ReturnDetail | null) => r.return_status === 'posted' && !!r.sales_return_id && String(r.status).toUpperCase() === 'POSTED' && !d?.is_cancellation
   const rowStatus = (r: ListRow) => (r.return_status === 'cancelled' || String(r.status).toUpperCase() === 'REVERSED' ? 'cancelled' : (r.return_status ?? r.status ?? 'posted')).toString().toLowerCase()
   const actions = (r: ListRow) => (
@@ -169,7 +166,7 @@ function AllReturns({ refreshKey, onEditDraft, onChanged }: { refreshKey: number
               : rows.map(r => (
                 <tr key={r.id} className="border-t border-[var(--border)]">
                   <td className="px-3 py-2 font-medium">{r.voucher_no}</td><td><TypePill t={r.return_type} /></td><td>{formatDisplayDate(d10(r.voucher_date), dateMode)}</td>
-                  <td>{r.original_invoice_no || (r.return_type === 'direct' ? <span className="text-xs text-[var(--text-4)]">No invoice</span> : '—')}</td><td>{r.party_name || 'Walk-in'}</td>
+                  <td>{r.original_invoice_no || (r.return_type === 'direct' ? <span className="text-xs text-[var(--text-4)]">No invoice</span> : '—')}</td><td>{partyLabel(r)}</td>
                   <td className="text-xs text-[var(--text-3)]">{r.settlement ? SETTLE_LABEL[r.settlement] : '—'}</td>
                   <td className="text-right font-semibold">{fmt(r.total_amount)}</td><td><Badge status={rowStatus(r)} /></td>
                   <td className="px-3">{actions(r)}</td>
@@ -184,7 +181,7 @@ function AllReturns({ refreshKey, onEditDraft, onChanged }: { refreshKey: number
           : rows.map(r => (
             <div key={r.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-1">
               <div className="flex justify-between"><span className="flex items-center gap-2"><b>{r.voucher_no}</b><TypePill t={r.return_type} /></span><Badge status={rowStatus(r)} /></div>
-              <div className="text-xs text-[var(--text-3)]">{r.party_name || 'Walk-in'} · {r.return_type === 'direct' ? 'No invoice' : `Inv ${r.original_invoice_no || '—'}`} · {formatDisplayDate(d10(r.voucher_date), dateMode)}</div>
+              <div className="text-xs text-[var(--text-3)]">{partyLabel(r)} · {r.return_type === 'direct' ? 'No invoice' : `Inv ${r.original_invoice_no || '—'}`} · {formatDisplayDate(d10(r.voucher_date), dateMode)}</div>
               <div className="flex justify-between items-center"><span className="text-xs text-[var(--text-4)]">{r.settlement ? SETTLE_LABEL[r.settlement] : ''}</span><b>{fmt(r.total_amount)}</b></div>
               {actions(r)}
             </div>
@@ -203,7 +200,7 @@ function AllReturns({ refreshKey, onEditDraft, onChanged }: { refreshKey: number
         {view?.loading && <div className="text-sm text-[var(--text-4)]">Loading…</div>}
         {view && !view.loading && !view.detail && (
           <div className="text-sm space-y-1">
-            <div>Invoice <b>{view.row.original_invoice_no || '—'}</b> · {view.row.party_name || 'Walk-in'} · {formatDisplayDate(d10(view.row.voucher_date), dateMode)}</div>
+            <div>Invoice <b>{view.row.original_invoice_no || '—'}</b> · {partyLabel(view.row)} · {formatDisplayDate(d10(view.row.voucher_date), dateMode)}</div>
             <div>Credit <b>{fmt(view.row.total_amount)}</b></div>
             <div className="text-xs text-[var(--text-3)]">This return was recorded before line-level tracking, so only the voucher summary is available.</div>
           </div>
@@ -213,7 +210,7 @@ function AllReturns({ refreshKey, onEditDraft, onChanged }: { refreshKey: number
             <div className="flex flex-wrap items-center gap-2">
               <TypePill t={view.detail.return_type} />
               {view.detail.return_type === 'direct' ? <b>{NO_INVOICE_TEXT}</b> : <span>Invoice <b>{view.detail.invoice_no}</b></span>}
-              <span>· {view.detail.party_name || 'Walk-in'} · {formatDisplayDate(d10(view.detail.return_date), dateMode)}</span>
+              <span>· {view.detail.party_name || (view.detail.status === 'draft' ? NO_CUSTOMER : 'Walk-in')} · {formatDisplayDate(d10(view.detail.return_date), dateMode)}</span>
               {view.detail.status === 'cancelled' && <Badge status="cancelled" />}{view.detail.status === 'draft' && <Badge status="draft" />}
             </div>
             {view.detail.return_reason && <div className="text-xs">Reason: <b>{view.detail.return_reason}</b></div>}
@@ -248,20 +245,15 @@ function AllReturns({ refreshKey, onEditDraft, onChanged }: { refreshKey: number
 }
 
 // ─── Page ────────────────────────────────────────────────────────────────────────
-type Mode = 'invoice' | 'direct'
-type InvoiceWay = 'pick' | 'auto'
-
 export default function SalesReturnPage() {
   const [sp] = useSearchParams()
   const [tab, setTab] = useState(sp.get('search') ? 'all' : 'new')
-  const [mode, setMode] = useState<Mode>('invoice')
-  const [way, setWay] = useState<InvoiceWay>('pick')
   const [draftId, setDraftId] = useState<string | null>(null)
   const [printData, setPrint] = useState<PrintData | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const theme = useUIStore(s => s.theme)
   const bump = () => setRefreshKey(k => k + 1)
-  const editDraft = (id: string) => { setDraftId(id); setMode('direct'); setTab('new') }
+  const editDraft = (id: string) => { setDraftId(id); setTab('new') }
   const onNew = tab === 'new'
   return (
     // same shell as the Sales page: pos-theme + sales-two-step give the identical look on desktop and phone
@@ -274,26 +266,9 @@ export default function SalesReturnPage() {
       </div>
       <Tabs tabs={[{ id: 'new', label: 'New Return', icon: <FilePlus size={14} /> }, { id: 'all', label: 'All Returns', icon: <List size={14} /> }]} active={tab} onChange={setTab} />
 
-      {/* the three entry screens stay mounted (hidden when not shown) so a half-entered return is never lost by switching mode or tab */}
-      <div hidden={!onNew} className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Return mode">
-          <button type="button" aria-pressed={mode === 'invoice'} onClick={() => setMode('invoice')} style={WRAP_PILL} className={`pos-mode-pill ${mode === 'invoice' ? 'pos-mode-pill--active' : ''}`}>Against Sales Invoice</button>
-          <button type="button" aria-pressed={mode === 'direct'} onClick={() => setMode('direct')} style={WRAP_PILL} className={`pos-mode-pill ${mode === 'direct' ? 'pos-mode-pill--active' : ''}`}>Direct Sales Return (Without Original Invoice)</button>
-        </div>
-        {mode === 'invoice' && (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-3)]" role="group" aria-label="How to find the invoice">
-            <span>Find the invoice by:</span>
-            <button type="button" aria-pressed={way === 'pick'} onClick={() => setWay('pick')} className={`px-2.5 h-7 rounded-full border ${way === 'pick' ? 'border-brand bg-brand/10 text-brand font-semibold' : 'border-[var(--border)]'}`}>Choosing an invoice</button>
-            <button type="button" aria-pressed={way === 'auto'} onClick={() => setWay('auto')} className={`px-2.5 h-7 rounded-full border ${way === 'auto' ? 'border-brand bg-brand/10 text-brand font-semibold' : 'border-[var(--border)]'}`}>Customer + products (auto-match)</button>
-          </div>
-        )}
-        <div hidden={!(mode === 'invoice' && way === 'auto')}><SalesReturnBilling active={onNew && mode === 'invoice' && way === 'auto'} onPosted={bump} /></div>
-        <div hidden={!(mode === 'invoice' && way === 'pick')}>
-          <SalesReturnAgainstInvoice active={onNew && mode === 'invoice' && way === 'pick'} onPosted={bump} onPrint={d => setPrint(returnToPrintData(d))} />
-        </div>
-        <div hidden={mode !== 'direct'}>
-          <SalesReturnDirect active={onNew && mode === 'direct'} draftId={draftId} onDraftHandled={() => setDraftId(null)} onPosted={bump} onPrint={d => setPrint(returnToPrintData(d))} />
-        </div>
+      {/* the form stays mounted (hidden on the other tab) so a half-entered return is never lost by switching tabs */}
+      <div hidden={!onNew}>
+        <SalesReturnDirect active={onNew} draftId={draftId} onDraftHandled={() => setDraftId(null)} onPosted={bump} onPrint={d => setPrint(returnToPrintData(d))} />
       </div>
       {tab === 'all' && <AllReturns refreshKey={refreshKey} onEditDraft={editDraft} onChanged={bump} />}
       <PrintPreviewModal data={printData} open={!!printData} onClose={() => setPrint(null)} />

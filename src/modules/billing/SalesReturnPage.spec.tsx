@@ -1,6 +1,6 @@
 /**
- * Sales Return page: the mode switch (Against Sales Invoice / Direct), keeping half-entered data, and the All Returns list
- * (type, drafts, cancel, edit draft). The three entry screens are stubbed here — they have their own specs.
+ * Sales Return page: the single Direct Sales Return form, keeping half-entered data, and the All Returns list
+ * (type, drafts, cancel, edit draft). The entry form is stubbed here — it has its own specs.
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
@@ -8,8 +8,6 @@ import { MemoryRouter } from 'react-router-dom'
 
 const h = vi.hoisted(() => ({ toasts: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }, api: {} as Record<string, any>, printed: null as any, directProps: null as any }))
 
-vi.mock('./SalesReturnBilling', async () => { const R = await import('react'); return { default: (p: any) => R.createElement('div', { 'data-testid': 'auto-match', 'data-active': String(p.active) }, R.createElement('input', { 'aria-label': 'auto-note' })) } })
-vi.mock('./SalesReturnAgainstInvoice', async () => { const R = await import('react'); return { default: (p: any) => R.createElement('div', { 'data-testid': 'pick-invoice', 'data-active': String(p.active) }) } })
 vi.mock('./SalesReturnDirect', async () => { const R = await import('react'); return { default: (p: any) => { h.directProps = p; return R.createElement('div', { 'data-testid': 'direct', 'data-active': String(p.active), 'data-draft': p.draftId || '' }, R.createElement('input', { 'aria-label': 'direct-note' })) } } })
 vi.mock('@/components/print', () => ({ PrintPreviewModal: (p: any) => { h.printed = p.data; return null } }))
 vi.mock('@/store/uiStore', () => { const store = { ...h.toasts, dateMode: 'AD', theme: 'light' }; return { default: Object.assign((sel?: any) => (sel ? sel(store) : store), { getState: () => store }) } })
@@ -51,33 +49,20 @@ const gotoAll = async () => { fireEvent.click(screen.getByRole('button', { name:
 // every row is rendered twice (desktop table + phone cards); the table is the one to test against
 const tbl = () => within(screen.getByRole('table'))
 
-describe('mode switch on New Return', () => {
-  test('opens on "Against Sales Invoice" with the invoice picker; Direct shows the direct screen instead', () => {
+describe('New Return', () => {
+  test('shows only the Direct Sales Return form and the two tabs — no mode buttons', () => {
     renderPage()
-    expect(screen.getByRole('button', { name: 'Against Sales Invoice' }).getAttribute('aria-pressed')).toBe('true')
-    expect([active('pick-invoice'), active('auto-match'), active('direct')]).toEqual(['true', 'false', 'false'])
-    fireEvent.click(screen.getByRole('button', { name: /Direct Sales Return/ }))
-    expect([active('pick-invoice'), active('auto-match'), active('direct')]).toEqual(['false', 'false', 'true'])
-    expect(screen.queryByText('Find the invoice by:')).toBeNull()                   // the invoice sub-choice only belongs to invoice mode
+    expect(active('direct')).toBe('true')
+    for (const name of [/Against Sales Invoice/, /Direct Sales Return/, /Choosing an invoice/, /auto-match/]) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.getByRole('button', { name: /New Return/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /All Returns/ })).toBeTruthy()
   })
 
-  test('today\'s customer + products (auto-match) screen is still available inside Against Sales Invoice', () => {
+  test('switching tab never loses what was typed (the form stays mounted)', async () => {
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: 'Customer + products (auto-match)' }))
-    expect([active('pick-invoice'), active('auto-match'), active('direct')]).toEqual(['false', 'true', 'false'])
-    fireEvent.click(screen.getByRole('button', { name: 'Choosing an invoice' }))
-    expect(active('pick-invoice')).toBe('true')
-  })
-
-  test('switching mode or tab never loses what was typed (the screens stay mounted)', async () => {
-    h.api.list = vi.fn(() => Promise.resolve({ data: { data: ROWS, pagination: { total: 3 } } }))
-    renderPage()
-    fireEvent.click(screen.getByRole('button', { name: /Direct Sales Return/ }))
     fireEvent.change(screen.getByLabelText('direct-note'), { target: { value: 'half typed' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Against Sales Invoice' }))
-    fireEvent.click(screen.getByRole('button', { name: /Direct Sales Return/ }))
-    expect((screen.getByLabelText('direct-note') as HTMLInputElement).value).toBe('half typed')
     await gotoAll()
+    expect(active('direct')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: /New Return/ }))
     expect((screen.getByLabelText('direct-note') as HTMLInputElement).value).toBe('half typed')
   })
@@ -102,13 +87,12 @@ describe('All Returns list', () => {
     expect(await tbl().findByText('Draft')).toBeTruthy()                           // a draft has no return number yet
   })
 
-  test('a draft row can be edited: it opens the Direct screen with that draft', async () => {
+  test('a draft row can be edited: it opens the return form with that draft', async () => {
     renderPage(); await gotoAll()
     fireEvent.change(screen.getAllByRole('combobox').find(s => within(s).queryByText('Drafts'))!, { target: { value: 'DRAFT' } })
     fireEvent.click(await tbl().findByRole('button', { name: /Edit/ }))
     await waitFor(() => expect(screen.getByTestId('direct').getAttribute('data-draft')).toBe('d1'))
     expect(active('direct')).toBe('true')
-    expect(screen.getByRole('button', { name: /Direct Sales Return/ }).getAttribute('aria-pressed')).toBe('true')
   })
 
   test('a draft can be viewed and deleted (confirmed first); posted returns have no delete', async () => {
@@ -119,6 +103,21 @@ describe('All Returns list', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Delete draft/ }))
     await waitFor(() => expect(h.api.deleteDirectDraft).toHaveBeenCalledWith('d1'))
     expect(h.api.record).toHaveBeenCalledWith('d1')
+  })
+})
+
+describe('historical and incomplete returns', () => {
+  test('an old walk-in return still reads "Walk-in" and can be cancelled; a draft without a customer says so', async () => {
+    h.api.list = vi.fn(() => Promise.resolve({ data: { data: [ROW({ party_name: null, return_type: 'direct', original_invoice_no: null })], pagination: { total: 1 } } }))
+    h.api.records = vi.fn(() => Promise.resolve({ data: { data: [{ ...DRAFT_ROW, party_name: null }], pagination: { total: 1 } } }))
+    renderPage(); await gotoAll()
+    expect(tbl().getByText('Walk-in')).toBeTruthy()
+    fireEvent.click(tbl().getByRole('button', { name: /View/ }))
+    expect(await screen.findByRole('button', { name: /Cancel return/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.change(screen.getAllByRole('combobox').find(s => within(s).queryByText('Drafts'))!, { target: { value: 'DRAFT' } })
+    expect(await tbl().findByText('No customer')).toBeTruthy()
+    expect(tbl().queryByText('Walk-in')).toBeNull()
   })
 })
 

@@ -262,13 +262,8 @@ export const salesReturnsAPI = {
   listSales: (params?: Params) => http.get<ApiResponse<Sale[]>>('/sales', { params }),
   getSale:   (id: string)      => http.get<ApiResponse<Sale>>(`/sales/${id}`),
   list:      (params?: Params) => http.get('/returns', { params: { ...params, type: 'sales' } }),
-  create:    (data: Params)    => http.post('/returns/sales', data),
-  // Reverse-sale workflow: invoices that can be returned against (with returned/returnable figures),
-  // one invoice with authoritative per-line remaining returnable qty, and a posted return's detail.
-  invoices:  (params?: Params) => http.get('/returns/sales/invoices', { params }),
-  invoice:   (saleId: string)  => http.get(`/returns/sales/invoices/${saleId}`),
+  // A posted return's detail, by credit-note voucher id (view / print).
   detail:    (voucherId: string) => http.get(`/returns/sales/detail/${voucherId}`),
-  preview:   (data: Params)    => http.post('/returns/sales/preview', data),
   // Direct return (NO original invoice), drafts, and cancellation of a posted return (either kind).
   previewDirect:     (data: Params)              => http.post('/returns/sales/direct/preview', data),
   createDirect:      (data: Params)              => http.post('/returns/sales/direct', data),            // save_as: 'draft' | 'post'

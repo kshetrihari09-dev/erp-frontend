@@ -1,18 +1,17 @@
 /**
- * salesReturnShared.ts — types + pure helpers shared by the Sales Return page (history tab)
- * and the Sales-style return billing screen (SalesReturnBilling.tsx).
+ * salesReturnShared.ts — types + pure helpers shared by the Sales Return page (history tab), the Direct Sales Return
+ * form and the Purchase Return screens.
  */
 import type { PrintData } from '@/components/print'
 import { fmt } from '@/utils'
 
 export type Settlement = 'adjust' | 'cash_refund' | 'bank_refund'
 
-/** `.pos-mode-pill` never wraps; long labels ("Direct Sales Return (Without Original Invoice)", "Credit to customer account") would be cut off on a phone. */
+/** `.pos-mode-pill` never wraps; long labels ("Credit to customer account") would be cut off on a phone. */
 export const WRAP_PILL: import('react').CSSProperties = { whiteSpace: 'normal', maxWidth: '100%', textAlign: 'left', lineHeight: 1.25 }
 
 export type ReturnType = 'invoice' | 'direct'
 export type ReturnStatus = 'draft' | 'posted' | 'cancelled'
-export const RETURN_TYPE_LABEL: Record<ReturnType, string> = { invoice: 'Against invoice', direct: 'Direct (no invoice)' }
 export const NO_INVOICE_TEXT = 'Direct return — no original invoice'
 
 export const SETTLE_LABEL: Record<Settlement, string> = {
@@ -70,24 +69,4 @@ export function returnToPrintData(d: ReturnDetail): PrintData {
     subtotal: num(d.goods_amount), discountAmt: num(d.discount_amount), ccAmount: num(d.cc_amount), taxAmt: num(d.tax_amount),
     roundOff: num(d.round_off), netTotal: num(d.net_credit), settlement: settlementText(d),
   }
-}
-
-// ── auto-linked preview (POST /returns/sales/preview with { party_id?, lines }) ──
-export interface PreviewAllocation {
-  sale_id: string; invoice_no: string; invoice_date: string; sale_item_id: string; batch_no: string | null
-  expiry: string | null; expiry_date: string | null; expired?: boolean; qty: number
-  gross: number; discount: number; cc: number; tax: number; net: number
-}
-export interface PreviewBatch { batch_no: string | null; expiry: string | null; expiry_date: string | null; returnable_qty: number }
-export interface PreviewLine {
-  index: number; product_id: string; product_name: string; requested_qty: number; batch_no: string | null
-  available_qty: number; batches: PreviewBatch[]; ok: boolean; error: { code: string; message: string } | null
-  gross: number; discount: number; cc: number; tax: number; net: number; rate: number; discount_pct: number
-  allocations: PreviewAllocation[]
-}
-export interface ReturnPreview {
-  mode: 'auto'; lines: PreviewLine[]; has_errors: boolean
-  totals: { goods: number; discount: number; cc: number; tax: number; line_net: number; round_off: number; net_credit: number } | null
-  returns: { sale_id: string; invoice_no: string; invoice_date: string; net_credit: number }[]
-  customer_balance: number | null; refundable: number; invoice_due: number; applied_if_adjusted: number
 }

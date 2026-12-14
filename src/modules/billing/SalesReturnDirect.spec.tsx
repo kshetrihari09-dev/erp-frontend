@@ -98,7 +98,7 @@ describe('direct return screen', () => {
     expect(screen.getAllByTestId('direct-line')).toHaveLength(1)
   })
 
-  test('Post stays disabled until customer (or walk-in), reason and a complete line exist', async () => {
+  test('Post stays disabled until customer, reason and a complete line exist', async () => {
     setup(); await addProduct(P1)
     expect(postBtn().disabled).toBe(true)
     await pickCustomer(); expect(postBtn().disabled).toBe(true)                      // no reason yet
@@ -113,17 +113,47 @@ describe('direct return screen', () => {
     expect(postBtn().disabled).toBe(true)
   })
 
-  test('walk-in: no account to credit, so only cash / bank refund is offered, and no customer is sent', async () => {
+  test('there is no walk-in option, and all three settlements are offered', () => {
+    setup()
+    expect(screen.queryByText(/walk-?in/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Existing customer' })).toBeNull()
+    for (const name of ['Credit to customer account', 'Cash refund', 'Bank refund']) expect(screen.getByRole('button', { name })).toBeTruthy()
+  })
+
+  test('without a customer nothing can be saved or posted — not by button, not by F9 / F12', async () => {
     setup(); await addProduct(P1)
-    fireEvent.click(screen.getByRole('button', { name: 'Walk-in customer' }))
-    expect(screen.queryByRole('button', { name: 'Credit to customer account' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Cash refund' }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Damaged' }))
-    await waitFor(() => expect(postBtn().disabled).toBe(false))
-    fireEvent.click(postBtn()); fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Post Return' }))
-    await waitFor(() => expect(h.api.createDirect).toHaveBeenCalled())
-    const b = lastBody('createDirect')
-    expect(b).toMatchObject({ save_as: 'post', settlement: 'cash_refund' }); expect(b.party_id).toBeUndefined()
+    await waitFor(() => expect(screen.getByTestId('direct-net-credit').textContent).toMatch(/100/))
+    expect(postBtn().disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(/Select a customer\./)).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'F9' }); fireEvent.keyDown(window, { key: 'F12' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(h.api.createDirect).not.toHaveBeenCalled()
+  })
+
+  test('removing the chosen customer disables saving and posting again', async () => {
+    setup(); await fillValid()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear customer' }))
+    expect(postBtn().disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Save Draft' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  test('an old walk-in draft opens without a customer and needs one before it can be saved or posted', async () => {
+    h.api.record = vi.fn(() => Promise.resolve({ data: { data: detail({
+      id: 'd1', status: 'draft', return_no: null, party_id: null, return_date: '2026-06-02', return_reason: 'Damaged', settlement: 'cash_refund',
+      items: [{ id: 'i1', product_id: 'p1', product_name: 'Paracetamol 500', batch_id: 'b-ok', batch_no: 'OK-2', qty: 4, rate: 90, discount_pct: 0, tax_rate: 0 }],
+    }) } }))
+    setup({ draftId: 'd1' })
+    expect(await screen.findByText(/This draft has no customer/)).toBeTruthy()
+    const update = screen.getByRole('button', { name: 'Update Draft' }) as HTMLButtonElement
+    expect(update.disabled).toBe(true); expect(postBtn().disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Credit to customer account' }).getAttribute('aria-pressed')).toBe('true')
+    await pickCustomer()
+    expect(screen.queryByText(/This draft has no customer/)).toBeNull()
+    await waitFor(() => expect(update.disabled).toBe(false))
+    fireEvent.click(update)
+    await waitFor(() => expect(h.api.updateDirectDraft).toHaveBeenCalledWith('d1', expect.objectContaining({ party_id: 'c1', settlement: 'adjust' })))
   })
 
   test('a new / other batch needs a batch number and an expiry before it is accepted', async () => {

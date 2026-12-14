@@ -1,10 +1,10 @@
 /**
- * SalesReturnDirect.tsx — Sales Return WITHOUT an original sales invoice ("Direct Return").
+ * SalesReturnDirect.tsx — Direct Sales Return: the only return-entry screen (no original sales invoice).
  *
- * For goods a customer (or a walk-in) brings back that cannot be matched to an invoice in the system. The user chooses the
- * customer (or walk-in), searches/scans the products from the product master, picks the batch the goods belong to (or types
- * a new batch + expiry), and enters quantity, return rate and discount. VAT comes from the product; every total shown here is
- * the SERVER's preview (POST /returns/sales/direct/preview) — this screen never decides money.
+ * The user chooses an existing customer (required — there are no walk-in returns), searches/scans the products from the
+ * product master, picks the batch the goods belong to (or types a new batch + expiry), and enters quantity, return rate
+ * and discount. VAT comes from the product; every total shown here is the SERVER's preview
+ * (POST /returns/sales/direct/preview) — this screen never decides money.
  *
  * Nothing touches stock or accounts until "Post Return". "Save Draft" stores the entry only (no stock, no voucher, no number)
  * and it can be reopened from All Returns → Drafts, edited, posted or deleted.
@@ -57,7 +57,6 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
   const { isOnline } = useOffline()
   const inputRef = useRef<UnifiedProductInputHandle>(null)
 
-  const [walkin, setWalkin] = useState(false)
   const [customer, setCustomer] = useState<CustomerOpt | null>(null)
   const [date, setDate] = useState(today())
   const [reason, setReason] = useState('')
@@ -73,6 +72,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
   const [savedDraftId, setSavedDraftId] = useState<string | null>(null)
   const [done, setDone] = useState<ReturnDetail | null>(null)
   const [customerOpen, setCustomerOpen] = useState(true)
+  const [draftNeedsCustomer, setDraftNeedsCustomer] = useState(false)
   const [sheetKey, setSheetKey] = useState<number | null>(null)
   const vw = useViewportWidth()
   const wide = isDesktopW(vw)
@@ -82,11 +82,8 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
   const seq = useRef(0)
   const fyCheck = useFiscalYearCheck(date)
 
-  const partyId = !walkin && customer ? customer.id : ''
+  const partyId = customer?.id ?? ''
   const isRefund = settlement !== 'adjust'
-
-  // a walk-in has no account to credit
-  useEffect(() => { if (walkin) setSettlement(s => (s === 'adjust' ? 'cash_refund' : s)) }, [walkin])
 
   const patchLine = useCallback((key: number, p: Partial<DLine>) => setLines(ls => ls.map(l => (l.key === key ? { ...l, ...p } : l))), [])
 
@@ -124,8 +121,11 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
         const d = (await salesReturnsAPI.record(draftId)).data?.data as ReturnDetail
         if (!live || !d) return
         setSavedDraftId(d.id); setDate(d10(d.return_date) || today()); setReason(d.return_reason || ''); setNarration(d.narration || '')
-        setSettlement(d.settlement); setRefundAmt(''); setAcceptExpired(false)
-        if (d.party_id) { setWalkin(false); setCustomer({ id: d.party_id, name: d.party_name || 'Customer', phone: d.party_phone, address: d.party_address, pan_no: d.party_pan }) } else { setWalkin(true); setCustomer(null) }
+        setRefundAmt(''); setAcceptExpired(false)
+        // a draft saved before customers became mandatory has none: ask for one, and don't carry its forced refund over
+        setDraftNeedsCustomer(!d.party_id); setSettlement(d.party_id ? d.settlement : 'adjust')
+        setCustomer(d.party_id ? { id: d.party_id, name: d.party_name || 'Customer', phone: d.party_phone, address: d.party_address, pan_no: d.party_pan } : null)
+        if (!d.party_id) setCustomerOpen(true)
         const ls: DLine[] = d.items.map(i => ({
           key: ++keySeq, product_id: String(i.product_id), name: i.product_name, taxRate: num(i.tax_rate),
           qty: String(num(i.qty)), bonus: num(i.bonus) ? String(num(i.bonus)) : '', rate: String(num(i.rate)), discount: String(num(i.discount_pct)), ccPct: num(i.cc_pct) ? String(num(i.cc_pct)) : '',
@@ -178,24 +178,24 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
 
   const netCredit = preview?.totals.net_credit ?? 0
   const refundValue = refundAmt === '' ? netCredit : Number(refundAmt)
-  const refundBad = isRefund && !walkin && !!preview && (!(refundValue > 0) || refundValue > netCredit + 0.004)
+  const refundBad = isRefund && !!preview && (!(refundValue > 0) || refundValue > netCredit + 0.004)
   const reasonOk = reason.trim().length > 0
   const allLinesOk = lines.length > 0 && lineProblems.every(p => !p)
-  const customerOk = walkin || !!customer
+  const customerOk = !!partyId
   const canPost = allLinesOk && reasonOk && customerOk && !!preview && !refundBad && !fyCheck.blocked && isOnline && !saving
   const canDraft = numbersOk && customerOk && !fyCheck.blocked && isOnline && !saving && lines.length > 0
 
   function fullBody(saveAs: 'draft' | 'post') {
     return {
-      save_as: saveAs, party_id: partyId || undefined, date_ad: date, return_reason: reason.trim(), narration: narration || undefined,
+      save_as: saveAs, party_id: partyId, date_ad: date, return_reason: reason.trim(), narration: narration || undefined,
       settlement, lines: bodyLines, accept_expired: acceptExpired || undefined,
-      ...(isRefund && !walkin ? { refund_amount: refundValue } : {}), client_txn_id: txn.current,
+      ...(isRefund ? { refund_amount: refundValue } : {}), client_txn_id: txn.current,
     }
   }
 
   function reset() {
     setLines([]); setReason(''); setNarration(''); setRefundAmt(''); setAcceptExpired(false); setPreview(null)
-    setCustomer(null); setWalkin(false); setSettlement('adjust'); setDate(today()); setSavedDraftId(null); txn.current = uuid()
+    setCustomer(null); setDraftNeedsCustomer(false); setSettlement('adjust'); setDate(today()); setSavedDraftId(null); txn.current = uuid()
     setTimeout(() => inputRef.current?.focus(), 50)
   }
 
@@ -218,7 +218,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
       let d: ReturnDetail
       if (savedDraftId) {                       // save the latest edits to the draft first, then post that very draft (exactly once, server-side)
         await salesReturnsAPI.updateDirectDraft(savedDraftId, fullBody('draft'))
-        d = (await salesReturnsAPI.postDirectDraft(savedDraftId, { accept_expired: acceptExpired || undefined, ...(isRefund && !walkin ? { refund_amount: refundValue } : {}) })).data?.data as ReturnDetail
+        d = (await salesReturnsAPI.postDirectDraft(savedDraftId, { accept_expired: acceptExpired || undefined, ...(isRefund ? { refund_amount: refundValue } : {}) })).data?.data as ReturnDetail
       } else {
         d = (await salesReturnsAPI.createDirect(fullBody('post'))).data?.data as ReturnDetail
       }
@@ -239,10 +239,10 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
     { combo: 'f12', description: 'Review & post', handler: () => { if (canPost) setConfirmOpen(true) } },
   ], { enabled: active })
 
-  const initials = (walkin ? 'W' : customer?.name || '?').trim().charAt(0).toUpperCase()
+  const initials = (customer?.name || '?').trim().charAt(0).toUpperCase()
   const itemCount = lines.length
   const t = preview?.totals
-  const missing = `${!customerOk ? 'Choose a customer or walk-in. ' : ''}${!reasonOk ? 'Enter the return reason. ' : ''}${!allLinesOk ? 'Complete every product line. ' : ''}`
+  const missing = `${!customerOk ? 'Select a customer. ' : ''}${!reasonOk ? 'Enter the return reason. ' : ''}${!allLinesOk ? 'Complete every product line. ' : ''}`
 
   /** Batch picker (+ new-batch fields) — one definition used by the table and the phone sheet. */
   const batchControl = (l: DLine, cls: string) => (
@@ -279,7 +279,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
   return (
     <div className="space-y-4 pos-txn-screen">
       {!isOnline && <Alert type="warning" message={<span className="flex items-center gap-2"><WifiOff size={14} /> You are offline. A return is validated and posted on the server, so it can only be saved while you are online.</span>} />}
-      <Alert type="info" message={<span className="flex items-start gap-2"><Info size={14} className="mt-0.5 flex-shrink-0" /><span><b>Direct return — no original invoice.</b> Use this only when the goods cannot be matched to an invoice. It is recorded as a direct return in all reports and is never linked to an invoice. {savedDraftId ? <b>Editing a saved draft.</b> : null}</span></span>} />
+      <Alert type="info" message={<span className="flex items-start gap-2"><Info size={14} className="mt-0.5 flex-shrink-0" /><span><b>Direct return — no original invoice.</b> The return updates stock and the customer’s account. It is not linked to an invoice, so no invoice’s due amount changes. {savedDraftId ? <b>Editing a saved draft.</b> : null}</span></span>} />
       {done && <Alert type="success" onClose={() => setDone(null)} message={<span className="flex items-center gap-3">Return <b>{done.return_no}</b> posted — credit {fmt(done.net_credit)}. <Button variant="secondary" size="sm" onClick={() => onPrint?.(done)}>Print</Button></span>} />}
 
       {/* ROW 1 — customer card + total credit card (same grid as Sales) */}
@@ -292,7 +292,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
               <div className="pos-customer-summary pos-mobile-only">
                 <div className="pos-customer-summary-avatar">{initials}</div>
                 <div>
-                  <div className="pos-customer-summary-name">{walkin ? 'Walk-in' : customer?.name || ''}</div>
+                  <div className="pos-customer-summary-name">{customer?.name || ''}</div>
                   {customer?.phone && <div className="pos-customer-summary-meta">{customer.phone}</div>}
                 </div>
               </div>
@@ -304,13 +304,8 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
             <div className="pos-customer-grid">
               <div className="pos-span2">
                 <FieldLabel icon={<User size={11} />}>Party <span style={{ color: 'var(--danger,#dc2626)' }}>*</span></FieldLabel>
-                <div className="flex gap-2 flex-wrap mb-2">
-                  <button type="button" aria-pressed={!walkin} onClick={() => setWalkin(false)} style={WRAP_PILL} className={`pos-mode-pill ${!walkin ? 'pos-mode-pill--active' : ''}`}>Existing customer</button>
-                  <button type="button" aria-pressed={walkin} onClick={() => { setWalkin(true); setCustomer(null) }} style={WRAP_PILL} className={`pos-mode-pill ${walkin ? 'pos-mode-pill--active' : ''}`}>Walk-in customer</button>
-                </div>
-                {walkin
-                  ? <div className="text-xs text-[var(--text-3)]">Walk-in: no customer account — the return is paid out as a cash or bank refund.</div>
-                  : <div className="flex gap-2 items-stretch pos-cf-party-row"><CustomerPicker variant="pos" id="pos-customer-select" value={customer} onChange={c => { setCustomer(c); if (c) setCustomerOpen(false) }} /></div>}
+                <div className="flex gap-2 items-stretch pos-cf-party-row"><CustomerPicker variant="pos" id="pos-customer-select" value={customer} onChange={c => { setCustomer(c); if (c) { setCustomerOpen(false); setDraftNeedsCustomer(false) } }} /></div>
+                {draftNeedsCustomer && <div className="text-xs text-amber-600 mt-1.5" role="alert">This draft has no customer. Select one before saving or posting.</div>}
               </div>
 
               <div className="pos-span2 pos-cf-quad">
@@ -500,7 +495,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
             <div className="space-y-2 w-full">
               <FieldLabel icon={<CreditCard size={11} />}>Settlement</FieldLabel>
               <div className="flex flex-wrap gap-2">
-                {(['adjust', 'cash_refund', 'bank_refund'] as Settlement[]).filter(k => !(walkin && k === 'adjust')).map(k => (
+                {(['adjust', 'cash_refund', 'bank_refund'] as Settlement[]).map(k => (
                   <button key={k} type="button" aria-pressed={settlement === k} onClick={() => { setSettlement(k); setRefundAmt('') }} style={WRAP_PILL}
                     className={`pos-mode-pill ${settlement === k ? 'pos-mode-pill--active' : ''}`}>{SETTLE_LABEL[k]}</button>
                 ))}
@@ -512,7 +507,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="#16a34a" strokeWidth="1.5" /><path d="M8 5v1.5M8 9.5V11" stroke="#16a34a" strokeWidth="1.2" strokeLinecap="round" /></svg>
             </div>
             <div className="space-y-2 w-full">
-              {isRefund && !walkin ? (
+              {isRefund ? (
                 <>
                   <label className="text-[10px] font-bold uppercase tracking-wide text-[var(--text-4)] block" htmlFor="dr-refund">Refund amount</label>
                   <input id="dr-refund" inputMode="decimal" className={`erp-input pmic-billing-input text-right ${refundBad ? 'border-red-500' : ''}`} placeholder={netCredit ? String(netCredit) : '0.00'} value={refundAmt} onChange={e => setRefundAmt(e.target.value)} />
@@ -520,7 +515,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
                   <div className="text-xs text-[var(--text-3)]">The rest stays as credit on the customer's account. The server also checks the customer is actually owed this much.</div>
                 </>
               ) : (
-                <div className="text-xs text-[var(--text-3)]">{walkin ? 'A walk-in has no account — the full credit is paid out as a refund.' : 'The credit is added to the customer’s account. No money moves.'}</div>
+                <div className="text-xs text-[var(--text-3)]">The credit is added to the customer’s account. No money moves.</div>
               )}
             </div>
           </div>
@@ -564,8 +559,8 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
       <Modal open={confirmOpen} onClose={() => setConfirmOpen(false)} title="Post this direct return?" size="sm"
         footer={<><Button variant="secondary" onClick={() => setConfirmOpen(false)}>Back</Button><Button variant="primary" onClick={post} disabled={saving}>Post Return</Button></>}>
         <div className="text-sm space-y-2">
-          <div>{lines.length} product line{lines.length === 1 ? '' : 's'} will be <b>added back to stock</b> and <b>{fmt(netCredit)}</b> credited to <b>{walkin ? 'a walk-in customer' : customer?.name}</b>.</div>
-          <div className="text-xs text-[var(--text-3)]">{NO_INVOICE_TEXT}. Settlement: <b>{SETTLE_LABEL[settlement]}</b>{isRefund ? ` — ${fmt(walkin ? netCredit : refundValue)} paid out` : ''}. A posted return cannot be edited; it can be cancelled later if stock has not been sold.</div>
+          <div>{lines.length} product line{lines.length === 1 ? '' : 's'} will be <b>added back to stock</b> and <b>{fmt(netCredit)}</b> credited to <b>{customer?.name}</b>.</div>
+          <div className="text-xs text-[var(--text-3)]">{NO_INVOICE_TEXT}. Settlement: <b>{SETTLE_LABEL[settlement]}</b>{isRefund ? ` — ${fmt(refundValue)} paid out` : ''}. A posted return cannot be edited; it can be cancelled later if stock has not been sold.</div>
         </div>
       </Modal>
     </div>
