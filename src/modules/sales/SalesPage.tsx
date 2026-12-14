@@ -71,6 +71,7 @@ import { parseHandoff } from '../retail/retailBasket'
 import { useSensitiveConfirm } from '@/modules/settings/hooks/useSensitiveConfirm'
 import UpdatePartyModal from './UpdatePartyModal'
 import { FieldLabel, SummaryRow } from '@/components/shared/PosParts'
+import InvoiceDetailView from './InvoiceDetailView'
 
 const LIMIT = 20
 
@@ -2071,10 +2072,10 @@ export default function SalesPage() {
         </div>
       )}
 
-      {/* ── Detail modal — IDENTICAL to original ──────────────────────── */}
+      {/* ── Detail modal — full invoice detail (see InvoiceDetailView); print footer unchanged ── */}
       <Modal
         open={!!detailId} onClose={() => setDetailId(null)}
-        title={detail ? `Invoice: ${detail.invoice_no}` : 'Loading…'} size="lg"
+        title={detail ? `Invoice: ${detail.invoice_no}` : 'Loading…'} size="2xl" fullScreenOnMobile bodyClassName="!px-3 sm:!px-6"
         footer={detail && (
           <Button variant="primary" size="sm" icon={<Printer size={13}/>}
             onClick={() => {
@@ -2107,57 +2108,7 @@ export default function SalesPage() {
           >Print Invoice</Button>
         )}
       >
-        {detail && (
-          <div>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4">
-              {[
-                ['Party', detail.party_name], ['Date', formatDisplayDate(detail.date_ad, dateMode)],
-                ['Payment', detail.payment_mode], ['Status', ''],
-                ['Round Off', fmt(detail.round_off ?? 0)],
-                ['Net Total', fmt(detail.net_total)], ['Due', fmt(detail.due_amount)],
-              ].map(([label, val], i) => (
-                <div key={i} className="bg-[var(--surface-2)] rounded-lg p-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-[var(--text-4)] mb-1">{label}</div>
-                  {label === 'Status' ? <Badge status={detail.status}/> : <div className="font-semibold text-sm text-[var(--text)]">{val}</div>}
-                </div>
-              ))}
-            </div>
-            <div className="table-card">
-              <table className="erp-table items-table">
-                <thead><tr>
-                  <th>Product</th><th>Batch</th><th>Expiry</th>
-                  <th className="td-right">Qty</th><th className="td-right">Rate</th><th className="td-right">Amount</th>
-                </tr></thead>
-                <tbody>
-                  {(detail.items||[]).map((it, i) => (
-                    <tr key={i}>
-                      <td>{it.product_name}</td>
-                      <td className="td-mono">{it.batch_no||'—'}</td>
-                      <td className="td-mono">{it.expiry||'—'}</td>
-                      <td className="td-right">{it.qty}</td>
-                      <td className="td-right">{fmt(it.rate)}</td>
-                      <td className="td-right font-semibold">{fmt(it.amount)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  {Number(detail.round_off) !== 0 && (
-                    <tr>
-                      <td colSpan={5} className="text-right font-semibold text-xs pr-3 text-[var(--text-3)]">ROUND OFF</td>
-                      <td className="td-right font-semibold text-xs text-[var(--text-3)]">
-                        {Number(detail.round_off) > 0 ? '+' : '−'}{fmt(Math.abs(Number(detail.round_off)))}
-                      </td>
-                    </tr>
-                  )}
-                  <tr>
-                    <td colSpan={5} className="text-right font-bold text-sm pr-3">NET TOTAL</td>
-                    <td className="td-right font-bold text-brand">{fmt(detail.net_total)}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-        )}
+        {detail && <InvoiceDetailView detail={detail} dateMode={dateMode} />}
       </Modal>
 
       {/* ── Dialogs — IDENTICAL to original ──────────────────────────── */}

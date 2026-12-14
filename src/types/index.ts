@@ -409,6 +409,25 @@ export interface SaleItem {
   vat_pct?:      number
   amount:        number
   cc_amount?:    number
+  /** Extra read-only fields returned by GET /sales/:id (invoice-detail popup). */
+  id?:           string
+  expiry_date?:  string
+  mrp?:          number | string
+  unit?:         string
+  product_code?: string
+  manufacturer?: string
+  generic_name?: string
+}
+
+/** One Sales Return made against an invoice (incl. the automatic cancellation return) — GET /sales/:id → returns[]. */
+export interface SaleReturnSummary {
+  id: string; return_no: string; return_date?: string; return_type?: string; status?: string; is_cancellation?: boolean
+  return_reason?: string | null; cancel_reason?: string | null; void_reason?: string | null; voided_at?: string | null
+  goods_amount?: number | string; discount_amount?: number | string; cc_amount?: number | string; tax_amount?: number | string
+  round_off?: number | string; net_credit?: number | string; applied_to_invoice?: number | string; customer_credit?: number | string
+  refund_amount?: number | string; settlement?: string; narration?: string | null; created_at?: string
+  items?: { product_name: string; batch_no?: string | null; expiry?: string | null; qty: number | string; bonus?: number | string; rate: number | string
+    discount_pct?: number | string; cc_pct?: number | string; cc_amount?: number | string; net_amount?: number | string }[]
 }
 
 export interface Sale {
@@ -449,6 +468,14 @@ export interface Sale {
    *  than creating a new one — lets the sync engine log/display this
    *  distinctly from a fresh success without treating it as an error. */
   replayed?:      boolean
+  // ── extra read-only fields returned by GET /sales/:id (all optional; older responses simply lack them) ──
+  party_phone?: string | null; party_address?: string | null; party_pan?: string | null; party_code?: string | null; party_email?: string | null
+  party_credit_limit?: number | string | null; party_credit_days?: number | null
+  created_by_name?: string | null; cancelled_by_name?: string | null; cancelled_at?: string | null
+  voucher_id?: string | null; voucher_no?: string | null; reference_no?: string | null
+  discount_amount?: number | string; vat_amount?: number | string; updated_at?: string; device_id?: string | null
+  balance_source?: string
+  returns?: SaleReturnSummary[]
 }
 
 // ─── Purchases ────────────────────────────────────────────────────────────────
