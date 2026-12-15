@@ -5,7 +5,7 @@ import type { ApiResponse, Company, User, Sale, SaleItem, Purchase, PurchaseItem
   VoucherPosting, PostingStatus, DashboardStats, DashboardTrend, PnLReport,
   TrialBalanceRow, LedgerEntry, StockBatch, OpeningInventoryBatch, InvoiceTemplate, FiscalYear, AccountingPeriod, AuditLog,
   CompanyPreferences, Backup, AccountLedgerResponse, UserCompany,
-  PurchaseSuggestion, PurchaseSuggestionSummary, PurchaseSuggestionSettings,
+  PurchaseSuggestion, PurchaseSuggestionSummary, PurchaseSuggestionSettings, OrderCheckResult, TopSellingItem,
   PurchaseOrder, PurchaseOrderItem,
   CustomerCreditProfile, CreditRiskDashboard, CreditRiskHistoryEntry, CreditRiskSettings,
   CreditRiskCheckResult, Approval, VoucherEditResult } from '@/types'
@@ -262,8 +262,13 @@ export const salesReturnsAPI = {
   listSales: (params?: Params) => http.get<ApiResponse<Sale[]>>('/sales', { params }),
   getSale:   (id: string)      => http.get<ApiResponse<Sale>>(`/sales/${id}`),
   list:      (params?: Params) => http.get('/returns', { params: { ...params, type: 'sales' } }),
-  // A posted return's detail, by credit-note voucher id (view / print).
+  create:    (data: Params)    => http.post('/returns/sales', data),
+  // Reverse-sale workflow: invoices that can be returned against (with returned/returnable figures),
+  // one invoice with authoritative per-line remaining returnable qty, and a posted return's detail.
+  invoices:  (params?: Params) => http.get('/returns/sales/invoices', { params }),
+  invoice:   (saleId: string)  => http.get(`/returns/sales/invoices/${saleId}`),
   detail:    (voucherId: string) => http.get(`/returns/sales/detail/${voucherId}`),
+  preview:   (data: Params)    => http.post('/returns/sales/preview', data),
   // Direct return (NO original invoice), drafts, and cancellation of a posted return (either kind).
   previewDirect:     (data: Params)              => http.post('/returns/sales/direct/preview', data),
   createDirect:      (data: Params)              => http.post('/returns/sales/direct', data),            // save_as: 'draft' | 'post'
@@ -456,6 +461,13 @@ export const purchaseSuggestionsAPI = {
     http.put<ApiResponse<PurchaseSuggestionSettings>>('/purchase-suggestions/settings', data),
   createPurchaseOrders: (data: { items: { product_id: string; qty: number; rate?: number; supplier_id?: string }[] }) =>
     http.post<ApiResponse<PurchaseOrder[]>>('/purchase-suggestions/create-purchase-orders', data),
+}
+
+// ─── Top Selling Items ───────────────────────────────────────────────────────────
+export const topSellingItemsAPI = {
+  list:       (params?: Params) => http.get<ApiResponse<TopSellingItem[]>>('/top-selling-items', { params }),
+  checkOrder: (data: { items: { product_id: string; qty: number }[]; period?: number; date_from?: string; date_to?: string }) =>
+    http.post<ApiResponse<OrderCheckResult>>('/top-selling-items/validate-order', data),
 }
 
 // ─── Purchase Orders ─────────────────────────────────────────────────────────────

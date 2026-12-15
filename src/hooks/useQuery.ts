@@ -6,7 +6,7 @@ import { QK, DEFAULT_PAGE_SIZE } from '@/constants'
 import {
   productsAPI, salesAPI, purchasesAPI, partiesAPI, accountingAPI,
   reportsAPI, stockAPI, settingsAPI, returnsAPI, dateAPI, companiesAPI,
-  purchaseSuggestionsAPI, purchaseOrdersAPI, creditRiskAPI, approvalsAPI, notificationsAPI,
+  purchaseSuggestionsAPI, topSellingItemsAPI, purchaseOrdersAPI, creditRiskAPI, approvalsAPI, notificationsAPI,
   remindersAPI, purchaseScansAPI,
 } from '@/services/api'
 import * as manufacturersService from '@/services/manufacturers'
@@ -395,6 +395,18 @@ export function useUpdatePurchaseSuggestionSettings() {
       success('Settings saved')
     },
     onError: (e: { message: string }) => error('Failed to save settings', e.message),
+  })
+}
+
+export function useTopSellingItems(params?: Record<string, unknown>, enabled = true) {
+  return useQuery({
+    queryKey: [QK.TOP_SELLING_ITEMS, params],
+    enabled,
+    queryFn:  () => topSellingItemsAPI.list(params).then((res) => ({
+      data: res.data.data, pagination: (res.data as any).pagination,
+      summary: (res.data as any).summary, meta: (res.data as any).meta as import('@/types').TopSellingMeta,
+    })),
+    placeholderData: keepPreviousData,
   })
 }
 

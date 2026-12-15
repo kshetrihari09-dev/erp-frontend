@@ -24,6 +24,7 @@ const QRCodePrintPage = lazy(() => import('@/modules/inventory/QRCodePrintPage')
 const ManufacturersPage = lazy(() => import('@/modules/inventory/ManufacturersPage'))
 const StockPage    = lazy(() => import('@/modules/inventory/StockPage'))
 const PurchaseSuggestionsPage = lazy(() => import('@/modules/inventory/PurchaseSuggestionsPage'))
+const TopSellingItemsPage = lazy(() => import('@/modules/inventory/TopSellingItemsPage'))
 const CreditRiskDashboardPage = lazy(() => import('@/modules/creditRisk/CreditRiskDashboardPage'))
 const CustomersPage= lazy(() => import('@/modules/users/CustomersPage'))
 const SuppliersPage= lazy(() => import('@/modules/users/SuppliersPage'))
@@ -97,6 +98,7 @@ export default function Router() {
             <Route path="stock-register" element={<RequireRoute to="/stock-register"><StockRegisterPage /></RequireRoute>} />
             <Route path="stock-summary" element={<RequireRoute to="/stock-summary"><StockSummaryPage /></RequireRoute>} />
             <Route path="purchase-suggestions" element={<RequireRoute to="/purchase-suggestions"><PurchaseSuggestionsPage /></RequireRoute>} />
+            <Route path="top-selling-items" element={<RequireRoute to="/top-selling-items"><TopSellingItemsPage /></RequireRoute>} />
             <Route path="credit-risk" element={<RequireRoute to="/credit-risk"><CreditRiskDashboardPage /></RequireRoute>} />
             <Route path="reminders" element={<RequireRoute to="/reminders"><RemindersPage /></RequireRoute>} />
             <Route path="salary" element={<RequireRoute to="/salary"><SalaryPage /></RequireRoute>} />

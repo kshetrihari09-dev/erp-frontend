@@ -935,3 +935,41 @@ export interface Approval {
   decided_at?: string | null
   created_at: string
 }
+
+// ─── Top Selling Items ───────────────────────────────────────────────────────────
+export interface TopSellingItem {
+  rank:                    number
+  product_id:              string
+  item_code:               string
+  name:                    string
+  category?:               string | null
+  unit?:                   string | null
+  qty_sold:                number          // net of returns
+  gross_qty:               number
+  returned_qty:            number
+  current_stock:           number
+  available_stock:         number
+  incoming_stock:          number | null   // open purchase orders (null = product excluded from Smart Purchase Suggestions)
+  avg_daily_sales:         number
+  last_sold_date:          string | null
+  preferred_supplier_id:   string | null
+  preferred_supplier_name: string | null
+  suggested_qty:           number | null   // Smart Purchase Suggestions figure; null = no calculation exists
+  reorder_point:           number | null
+  order_rate:              number | null   // purchase cost; null unless the user may see cost
+}
+export interface TopSellingMeta {
+  dateFrom: string; dateTo: string; days: number; mode: 'preset' | 'custom'; period: number | null
+  clamped_to_fiscal_year: boolean
+  fiscal_year: { id: string; name: string; from: string; to: string } | null
+}
+export interface OrderCheckIssue { level: 'error' | 'warning'; code: string; message: string; excess?: number }
+export interface OrderCheckItem {
+  product_id: string; name: string | null; qty: number | null
+  available_stock: number; incoming_stock: number | null; suggested_qty: number | null; max_without_warning: number | null
+  level: 'ok' | 'warning' | 'error'; issues: OrderCheckIssue[]
+}
+export interface OrderCheckResult {
+  items: OrderCheckItem[]; summary: { lines: number; errors: number; warnings: number }
+  can_proceed: boolean; requires_acknowledgement: boolean
+}

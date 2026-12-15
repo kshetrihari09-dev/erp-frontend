@@ -8,7 +8,7 @@ import {
   FileBarChart, Settings, LogOut, Building2, CalendarDays, Moon,
   Sun, Menu, X, AlertTriangle, Bell, Search, ChevronRight, Home,
   PackageX, CalendarClock, Sparkles, ShieldAlert, ClipboardList, Building, ArrowLeftRight, BarChart3,
-  Scissors, Banknote, Factory,
+  Scissors, Banknote, Factory, TrendingUp,
 } from 'lucide-react'
 import useAuthStore from '@/store/authStore'
 import { filterNavByPermission } from '@/constants/permissions'
@@ -54,6 +54,7 @@ const NAV = [
   { to: PATHS.STOCK_REGISTER, label: 'Stock Register', icon: <ClipboardList size={20} strokeWidth={1.8}/> },
   { to: PATHS.STOCK_SUMMARY,  label: 'Stock & Sales Summary', icon: <BarChart3 size={20} strokeWidth={1.8}/> },
   { to: PATHS.PURCHASE_SUGGESTIONS, label: 'Smart Purchase Suggestions', icon: <Sparkles size={20} strokeWidth={1.8}/> },
+  { to: PATHS.TOP_SELLING_ITEMS, label: 'Top Selling Items', icon: <TrendingUp size={20} strokeWidth={1.8}/> },
 
   { section: 'ACCOUNTING' },
   { to: PATHS.ACCOUNTING,    label: 'Accounting',     icon: <BookOpen           size={20} strokeWidth={1.8}/> },
@@ -212,6 +213,7 @@ export default function AppLayout() {
     [PATHS.STOCK_SUMMARY]:  'Stock & Sales Summary',   // same: above STOCK
     [PATHS.STOCK]:      'Stock Report',
     [PATHS.PURCHASE_SUGGESTIONS]: 'Smart Purchase Suggestions',
+    [PATHS.TOP_SELLING_ITEMS]: 'Top Selling Items',
     [PATHS.CREDIT_RISK]: 'Credit Risk Dashboard',
     [PATHS.CUSTOMERS]:  'Customers',
     [PATHS.SUPPLIERS]:  'Suppliers',

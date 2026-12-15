@@ -28,6 +28,7 @@ export const ROUTE_PERMISSIONS: Record<string, readonly string[]> = {
   [PATHS.STOCK_REGISTER]:       ['stock.view'],
   [PATHS.STOCK_SUMMARY]:        ['stock.view'],
   [PATHS.PURCHASE_SUGGESTIONS]: ['purchases.view'],
+  [PATHS.TOP_SELLING_ITEMS]:    ['purchases.view'],   // same gate as Smart Purchase Suggestions (the API also requires sales.view; no role has one without the other)
   [PATHS.CREDIT_RISK]:          ['sales.view', 'accounting.view'],
   [PATHS.ACCOUNTING]:           ['accounting.view'],
   [PATHS.LEDGER]:               ['accounting.view'],
