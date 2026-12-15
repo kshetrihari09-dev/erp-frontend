@@ -16,10 +16,12 @@ interface Props {
   step?: string
   placeholder?: string
   mode?: 'sale' | 'purchase'
+  /** Accessible name; none by default. */
+  label?: string
 }
 
 export default function QtyGate({
-  productId, value, onChange, className, min = 1, step, placeholder, mode = 'sale',
+  productId, value, onChange, className, min = 1, step, placeholder, mode = 'sale', label,
 }: Props) {
   const { batches, loading } = useProductBatches(productId)
   const productBatches = productId ? batches.filter(b => b.product_id === productId) : []
@@ -35,6 +37,7 @@ export default function QtyGate({
     <input
       type="number"
       inputMode="numeric"
+      aria-label={label}
       className={`${className || ''} pos-qty-input`.trim()}
       value={value}
       min={min}

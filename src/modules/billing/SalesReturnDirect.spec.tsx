@@ -6,14 +6,26 @@ import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 
 const h = vi.hoisted(() => ({
-  scan: (_p: any) => {}, online: true,
+  scan: (_p: any) => {}, notFound: (_c: string) => {}, openCreate: vi.fn(), searchFocus: vi.fn(), picked: null as any, online: true,
   toasts: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   api: {} as Record<string, any>,
 }))
 
+// the shared row components, stubbed only where they reach the network
+vi.mock('@/components/forms/ProductSearchCell', async () => {
+  const React = await import('react')
+  return { default: React.forwardRef((props: any, ref: any) => {
+    const el = React.useRef<HTMLButtonElement>(null)
+    React.useImperativeHandle(ref, () => ({ focus: () => el.current?.focus(), openCreate: () => h.openCreate() }))
+    const name = props.products.find((p: any) => p.id === props.value)?.name
+    return <button ref={el} type="button" className="psc-trigger" data-testid="row-search" onClick={() => props.onChange(h.picked)}>{name || 'Select product…'}</button>
+  }) }
+})
+vi.mock('@/hooks/useProductBatches', () => ({ default: () => ({ batches: [], loading: false }) }))
+vi.mock('@/utils/beep', () => ({ playSuccessBeep: () => {}, playErrorBeep: () => {} }))
 vi.mock('@/components/forms/UnifiedProductInput', async () => {
   const React = await import('react')
-  return { default: React.forwardRef((props: any, ref: any) => { h.scan = props.onProductResolved; React.useImperativeHandle(ref, () => ({ focus() {} })); return null }) }
+  return { default: React.forwardRef((props: any, ref: any) => { h.scan = props.onProductResolved; h.notFound = props.onNotFound; React.useImperativeHandle(ref, () => ({ focus: h.searchFocus, focusSilently: h.searchFocus })); return null }) }
 })
 vi.mock('@/components/forms/FiscalYearHint', () => ({ default: () => null, useFiscalYearCheck: () => ({ blocked: false, status: 'ok', message: '' }) }))
 vi.mock('@/components/shared/DateSystemInput', () => ({ default: (p: any) => <input id={p.id} aria-label="Return date" type="date" value={p.valueAD} onChange={e => p.onChangeAD(e.target.value)} /> }))
@@ -65,6 +77,8 @@ const pickCustomer = async () => {
   fireEvent.click(await screen.findByText('Delta Medical'))
 }
 const postBtn = () => screen.getByRole('button', { name: 'Post Return' }) as HTMLButtonElement
+const itemRows = () => Array.from(document.querySelectorAll<HTMLTableRowElement>('tr[data-row-id]'))
+const qtyOf = (name: string) => screen.getByLabelText(`Quantity of ${name}`) as HTMLInputElement
 const lastBody = (fn: string) => h.api[fn].mock.calls.at(-1)[0]
 const fillValid = async (reason = 'Damaged') => { await pickCustomer(); await addProduct(P1); fireEvent.click(screen.getByRole('button', { name: reason })); await waitFor(() => expect(postBtn().disabled).toBe(false)) }
 
@@ -89,13 +103,79 @@ describe('direct return screen', () => {
 
   test('several products in one return: separate lines, one preview, totals from the server; remove works', async () => {
     setup(); await addProduct(P1); await addProduct(P2)
-    expect(screen.getAllByTestId('direct-line')).toHaveLength(2)
+    expect(itemRows()).toHaveLength(2)
     fireEvent.change(screen.getByLabelText('Quantity of Paracetamol 500'), { target: { value: '3' } })
     fireEvent.change(screen.getByLabelText('Discount of Taxed Syrup'), { target: { value: '10' } })
     await waitFor(() => expect(lastBody('previewDirect').lines).toHaveLength(2))
     await waitFor(() => expect(screen.getByTestId('direct-net-credit').textContent).toMatch(/402/))     // 300 + 113·0.9=101.7 → 401.7 → 402
-    fireEvent.click(screen.getByLabelText('Remove Taxed Syrup'))
-    expect(screen.getAllByTestId('direct-line')).toHaveLength(1)
+    fireEvent.click(within(itemRows()[1]).getByTitle('Remove row'))
+    expect(itemRows()).toHaveLength(1)
+  })
+
+  test('starts with one blank row like the Sales page, and the blank row is never sent', async () => {
+    setup()
+    expect(itemRows()).toHaveLength(1)
+    await addProduct(P1)
+    expect(itemRows()).toHaveLength(1)                                              // the blank row was filled, not kept
+    fireEvent.click(screen.getByRole('button', { name: /Add Row/ }))
+    expect(itemRows()).toHaveLength(2)
+    await waitFor(() => expect(lastBody('previewDirect').lines).toHaveLength(1))
+  })
+
+  test('picking a listed product again raises its quantity, keeps one row and returns focus to the search field', async () => {
+    setup(); await addProduct(P1)
+    await waitFor(() => expect(h.searchFocus).toHaveBeenCalled())
+    h.searchFocus.mockClear()
+    act(() => { h.scan(P1) })
+    expect(itemRows()).toHaveLength(1)
+    expect(qtyOf('Paracetamol 500').value).toBe('2')
+    await waitFor(() => expect(h.searchFocus).toHaveBeenCalled())
+    expect(h.api.productBatches).toHaveBeenCalledTimes(1)
+  })
+
+  test('a product picked inside a row brings its own rate and batches, then focus goes Batch → Enter → Qty', async () => {
+    setup(); await addProduct(P1)
+    h.picked = P2
+    fireEvent.click(screen.getByTestId('row-search'))
+    const batch = await screen.findByLabelText('Batch for Taxed Syrup') as HTMLSelectElement
+    expect(batch.value).toBe('b2')
+    expect((screen.getByLabelText('Rate of Taxed Syrup') as HTMLInputElement).value).toBe('113')
+    fireEvent.keyDown(screen.getByTestId('row-search'), { key: 'Tab' })
+    await waitFor(() => expect(document.activeElement).toBe(batch))
+    fireEvent.keyDown(batch, { key: 'Enter' })
+    expect(document.activeElement).toBe(qtyOf('Taxed Syrup'))
+    fireEvent.keyDown(qtyOf('Taxed Syrup'), { key: 'Enter' })
+    expect(document.activeElement).toBe(screen.getByLabelText('Bonus of Taxed Syrup'))
+  })
+
+  test('returned quantity is not capped by stock on hand', async () => {
+    setup(); await addProduct(P1)
+    fireEvent.change(qtyOf('Paracetamol 500'), { target: { value: '500' } })      // batch holds 40
+    expect(qtyOf('Paracetamol 500').value).toBe('500')
+    expect(qtyOf('Paracetamol 500').getAttribute('max')).toBeNull()
+  })
+
+  test('an unknown barcode shows the same "Product Not Found" dialog as Sales', () => {
+    setup()
+    act(() => { h.notFound('999123') })
+    expect(screen.getByRole('dialog').textContent).toMatch(/Product Not Found[\s\S]*999123/)
+  })
+
+  test('phone: a new product opens the item sheet; re-scanning only raises the quantity', async () => {
+    const width = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    try {
+      setup()
+      act(() => { h.scan(P1) })
+      const sheet = await screen.findByRole('dialog', { name: 'Paracetamol 500' })
+      await within(sheet).findByLabelText('Batch for Paracetamol 500')
+      fireEvent.change(within(sheet).getByLabelText('Rate of Paracetamol 500'), { target: { value: '90' } })
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Confirm' }))
+      act(() => { h.scan(P1) })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getAllByTestId('direct-line')).toHaveLength(1)
+      expect(screen.getByTestId('direct-line').textContent).toMatch(/Qty2.*Rate90.*Amount180/)
+    } finally { Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }) }
   })
 
   test('Post stays disabled until customer, reason and a complete line exist', async () => {
@@ -196,7 +276,7 @@ describe('direct return screen', () => {
     expect(b.client_txn_id).toMatch(/^[0-9a-f-]{36}$/); expect(b).not.toHaveProperty('sale_id')
     await waitFor(() => expect(onPosted).toHaveBeenCalledTimes(1))
     expect(h.toasts.success).toHaveBeenCalledWith('Return SR-1 posted', expect.any(String))
-    expect(screen.queryAllByTestId('direct-line')).toHaveLength(0)                    // reset for the next return
+    expect(itemRows()).toHaveLength(1); expect(screen.queryByLabelText(/Batch for/)).toBeNull()   // back to one blank row
     expect(screen.getByText(/posted — credit/)).toBeTruthy()
   })
 
@@ -206,11 +286,11 @@ describe('direct return screen', () => {
     fireEvent.click(postBtn()); fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Post Return' }))
     await waitFor(() => expect(h.toasts.warning).toHaveBeenCalled())
     expect(h.toasts.warning.mock.calls[0][1]).toMatch(/Restock expired goods/)
-    expect(screen.getAllByTestId('direct-line')).toHaveLength(1)
+    expect(itemRows()).toHaveLength(1)
     h.api.createDirect = vi.fn(() => Promise.reject({ response: { data: { message: 'Fiscal year is closed' } } }))
     fireEvent.click(postBtn()); fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Post Return' }))
     await waitFor(() => expect(h.toasts.error).toHaveBeenCalledWith('Return not posted', 'Fiscal year is closed'))
-    expect(screen.getAllByTestId('direct-line')).toHaveLength(1)
+    expect(itemRows()).toHaveLength(1)
   })
 
   test('Save Draft sends save_as=draft; a second save updates that draft; posting then updates it and posts that same draft', async () => {

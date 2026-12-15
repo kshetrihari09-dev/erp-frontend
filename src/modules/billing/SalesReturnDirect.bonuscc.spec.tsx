@@ -3,9 +3,12 @@ import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 
 const h = vi.hoisted(() => ({ scan: (_p: any) => {}, online: true, toasts: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }, api: {} as Record<string, any> }))
+vi.mock('@/hooks/useProductBatches', () => ({ default: () => ({ batches: [], loading: false }) }))
+vi.mock('@/utils/beep', () => ({ playSuccessBeep: () => {}, playErrorBeep: () => {} }))
+vi.mock('@/components/forms/ProductSearchCell', async () => ({ default: (await import('react')).forwardRef(() => null) }))
 vi.mock('@/components/forms/UnifiedProductInput', async () => {
   const React = await import('react')
-  return { default: React.forwardRef((props: any, ref: any) => { h.scan = props.onProductResolved; React.useImperativeHandle(ref, () => ({ focus() {} })); return null }) }
+  return { default: React.forwardRef((props: any, ref: any) => { h.scan = props.onProductResolved; React.useImperativeHandle(ref, () => ({ focus() {}, focusSilently() {} })); return null }) }
 })
 vi.mock('@/components/forms/FiscalYearHint', () => ({ default: () => null, useFiscalYearCheck: () => ({ blocked: false, status: 'ok', message: '' }) }))
 vi.mock('@/components/shared/DateSystemInput', () => ({ default: (p: any) => <input id={p.id} aria-label="Return date" type="date" value={p.valueAD} onChange={e => p.onChangeAD(e.target.value)} /> }))
@@ -57,20 +60,20 @@ describe('calcRowAmount golden values (shared with the backend integration test)
 })
 
 describe('direct return — bonus and C.C %', () => {
-  test('C.C % is filled from the product’s saved cc_pct and can be edited; a product with 0 starts empty', async () => {
+  test('C.C % is filled from the product’s saved cc_pct and can be edited; a product with 0 shows 0, as on Sales', async () => {
     render(<SalesReturnDirect active />)
     await addProduct(P1)
     expect(input('C.C % of Paracetamol 500').value).toBe('5')
     set('C.C % of Paracetamol 500', '8'); expect(input('C.C % of Paracetamol 500').value).toBe('8')
     await addProduct(P0)
-    expect(input('C.C % of No CC Product').value).toBe('')
+    expect(input('C.C % of No CC Product').value).toBe('0')
     expect(input('C.C % of Paracetamol 500').value).toBe('8')       // a new product never overwrites another line’s value
   })
 
   test('changing Bonus or C.C % recalculates the row credit with calcRowAmount', async () => {
     render(<SalesReturnDirect active />)
     await addProduct(P1)
-    const row = () => within(screen.getByTestId('direct-line'))
+    const row = () => within(document.querySelector('tr[data-row-id]') as HTMLElement)
     set('Quantity of Paracetamol 500', '10'); set('C.C % of Paracetamol 500', '10')
     expect(row().getByText(fmt(1000))).toBeTruthy()                    // no bonus → no C.C
     set('Bonus of Paracetamol 500', '2');  expect(row().getByText(fmt(1020))).toBeTruthy()

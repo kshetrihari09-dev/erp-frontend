@@ -8593,3 +8593,17 @@ canvas{
     box-shadow: inset 0 -1.5px 0 var(--pdt-border);   /* the header's bottom rule (border-collapse borders don't travel with sticky cells) */
   }
 }
+
+/* Sales Return item table: InvoiceRowsTable plus a Disc% column, so the Sales nth-last-child widths land one off. */
+@media (min-width: 1200px) {
+  .pos-theme.sales-two-step .dr-items .pos-table { min-width: 1080px; }
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(2)  { width: 190px !important; } /* Batch      */
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(3)  { width: 130px !important; } /* Expiry     */
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(4)  { width: 72px  !important; } /* Qty        */
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(5)  { width: 72px  !important; } /* Bonus      */
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(6)  { width: 96px  !important; } /* Rate       */
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(7)  { width: 72px  !important; } /* Disc%      */
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(8)  { width: 72px  !important; } /* C.C %      */
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(9)  { width: 96px  !important; } /* C.C Amount */
+  .pos-theme.sales-two-step .dr-items .pos-table thead th:nth-child(10) { width: 110px !important; } /* Amount     */
+}

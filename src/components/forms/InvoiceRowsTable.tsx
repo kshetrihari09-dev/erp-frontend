@@ -9,7 +9,7 @@
  * is unchanged from the previous version.
  */
 
-import { useRef, forwardRef, useImperativeHandle } from 'react'
+import { useRef, forwardRef, useImperativeHandle, type ReactNode } from 'react'
 import { useRowAutoScroll } from '@/hooks/useRowAutoScroll'
 import { Plus, Trash2 } from 'lucide-react'
 import { fmt, calcRowAmount, productCcPct } from '@/utils'
@@ -110,6 +110,17 @@ interface Props {
    *  that row is fully visible — on the desktop/laptop layout (≥1200px) only. Default false: Purchase / Receive and every
    *  phone/tablet layout behave exactly as before. See hooks/useRowAutoScroll.ts. */
   autoScrollToSelected?: boolean
+  /* ── Opt-in slots for the Sales Return page. All default to off, leaving Sales / Purchase / Receive as they were. ── */
+  /** Replaces the stock-bound BatchSelect. Mark the control that should take focus after a product with `data-row-batch`. */
+  renderBatch?: (row: InvoiceRow) => ReactNode
+  /** Replaces the free-text Expiry input. */
+  renderExpiry?: (row: InvoiceRow) => ReactNode
+  /** Extra content under the Product field (unit, validation message…). */
+  renderRowNote?: (row: InvoiceRow) => ReactNode
+  /** Quantity is not limited by stock on hand (goods are coming back in). */
+  freeQty?: boolean
+  /** Give the row's number inputs an accessible name ("Quantity of X"). */
+  labelInputs?: boolean
 }
 
 /* ── Component ───────────────────────────────────────────────────────────── */
@@ -119,6 +130,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
   showBonus = true, showCC = true, showDiscount = false,
   showExpiry = true, showBatch = true, mode = 'sale',
   onBarcodeRowResolved, flashRowId, showProductHistory = false, historyPartyId, autoScrollToSelected = false,
+  renderBatch, renderExpiry, renderRowNote, freeQty = false, labelInputs = false,
 }, ref) {
   const firstRowRef = useRef<boolean>(true)
   const wrapRef = useRef<HTMLDivElement>(null)      // the scroll container (.pos-table-wrap)
@@ -322,6 +334,14 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
     const rowEl = rowElsRef.current.get(idx)
     if (!rowEl) return
 
+    if (renderBatch) {                                                        // custom batch cell: wait for it, then focus it
+      const control = rowEl.querySelector<HTMLElement>('[data-row-batch]')
+      if (control) control.focus()
+      else if (attemptsLeft > 0) setTimeout(() => focusNextAfterProduct(idx, attemptsLeft - 1), 20)
+      else rowEl.querySelector<HTMLInputElement>('.pos-qty-input')?.focus()
+      return
+    }
+
     const freeInput = rowEl.querySelector<HTMLInputElement>('.bsp-trigger-wrap input') // purchase mode
     if (freeInput) {
       (freeInput.disabled ? rowEl.querySelector<HTMLInputElement>('.pos-qty-input') : freeInput)?.focus()
@@ -402,12 +422,13 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                     onCreated={handleProductCreated}
                     autoFocus={idx === 0 && firstRowRef.current && (firstRowRef.current = false, true)}
                   />
+                  {renderRowNote?.(row)}
                 </td>
 
                 {/* ── Batch ─────────────────────────────────────────── */}
                 {showBatch && (
                   <td>
-                    <BatchSelect
+                    {renderBatch ? renderBatch(row) : <BatchSelect
                       className="pos-cell-input"
                       productId={row.product_id}
                       productName={row.product_name}
@@ -420,19 +441,19 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                       onAutoResolved={row._scanned ? () => onBarcodeRowResolved?.(idx) : undefined}
                       showHistory={mode === 'sale' && showProductHistory}
                       historyPartyId={historyPartyId}
-                    />
+                    />}
                   </td>
                 )}
 
                 {/* ── Expiry ────────────────────────────────────────── */}
                 {showExpiry && (
                   <td>
-                    <input
+                    {renderExpiry ? renderExpiry(row) : <input
                       className="pos-cell-input"
                       value={row.expiry}
                       onChange={e => update(idx, 'expiry', e.target.value)}
                       placeholder="MM/YY"
-                    />
+                    />}
                   </td>
                 )}
 
@@ -440,10 +461,11 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                 <td>
                   <QtyGate
                     className="pos-cell-input pos-cell-num"
-                    productId={row.product_id}
+                    productId={freeQty ? undefined : row.product_id}
                     value={row.qty ?? ''}
                     min={1}
                     mode={mode}
+                    label={labelInputs ? `Quantity of ${row.product_name || 'new item'}` : undefined}
                     onChange={v => update(idx, 'qty', v)}
                   />
                 </td>
@@ -454,6 +476,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                     <input
                       type="number"
                       className="pos-cell-input pos-cell-num"
+                      aria-label={labelInputs ? `Bonus of ${row.product_name || 'new item'}` : undefined}
                       value={row.bonus ?? ''}
                       min={0}
                       onChange={e => update(idx, 'bonus', e.target.value === '' ? '' : Number(e.target.value))}
@@ -466,6 +489,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                   <input
                     type="number"
                     className="pos-cell-input pos-cell-num"
+                    aria-label={labelInputs ? `Rate of ${row.product_name || 'new item'}` : undefined}
                     value={row.rate ?? ''}
                     min={0}
                     max={mode === 'purchase' ? undefined : MAX_SALE_RATE}
@@ -485,6 +509,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                     <input
                       type="number"
                       className="pos-cell-input pos-cell-num"
+                      aria-label={labelInputs ? `Discount of ${row.product_name || 'new item'}` : undefined}
                       value={row.discount_pct ?? ''}
                       min={0} max={100}
                       onChange={e => update(idx, 'discount_pct', e.target.value === '' ? '' : Number(e.target.value))}
@@ -498,6 +523,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                     <input
                       type="number"
                       className="pos-cell-input pos-cell-num"
+                      aria-label={labelInputs ? `C.C % of ${row.product_name || 'new item'}` : undefined}
                       value={row.cc_pct ?? ''}
                       min={0}
                       step="0.01"
