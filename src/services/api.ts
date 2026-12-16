@@ -8,7 +8,7 @@ import type { ApiResponse, Company, User, Sale, SaleItem, Purchase, PurchaseItem
   PurchaseSuggestion, PurchaseSuggestionSummary, PurchaseSuggestionSettings, OrderCheckResult, TopSellingItem,
   PurchaseOrder, PurchaseOrderItem,
   CustomerCreditProfile, CreditRiskDashboard, CreditRiskHistoryEntry, CreditRiskSettings,
-  CreditRiskCheckResult, Approval, VoucherEditResult } from '@/types'
+  CreditRiskCheckResult, Approval, VoucherEditResult, VoucherDetailResponse } from '@/types'
 import type { ScannedProduct } from '@/types/scanner'
 
 type Params = Record<string, unknown>
@@ -631,7 +631,7 @@ export const accountingAPI = {
 
   // Vouchers (generic — covers receipts, payments, journal)
   vouchers:       (params?: Params) => http.get<ApiResponse<Voucher[]>>('/accounting/vouchers', { params }),
-  voucher:        (id: string)      => http.get<ApiResponse<Voucher>>(`/accounting/vouchers/${id}`),
+  voucher:        (id: string)      => http.get<ApiResponse<VoucherDetailResponse>>(`/accounting/vouchers/${id}`),
   createVoucher:  (data: { voucher_type: string; voucher_date: string; narration?: string; party_id?: string; lines: VoucherLine[] }) =>
     http.post<ApiResponse<Voucher>>('/accounting/vouchers', data),
   postVoucher:    (id: string)      => http.post(`/accounting/vouchers/${id}/post`, {}),

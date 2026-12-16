@@ -575,6 +575,46 @@ export interface Voucher {
   is_edited?:   boolean
 }
 
+/** PostgreSQL NUMERIC columns arrive as strings ("1000.50") — convert with Number() before any arithmetic. */
+export type DecimalValue = string | number
+
+/** `voucher` in GET /accounting/vouchers/:id. */
+export interface VoucherDetailHeader {
+  id:           string
+  voucher_no:   string
+  voucher_type: VoucherType
+  voucher_date: string
+  /** The server stores capitals. */
+  status:       Uppercase<VoucherStatus>
+  party_id:     string | null
+  party_name:   string | null
+  narration:    string | null
+  total_amount: DecimalValue
+  is_edited:    boolean
+}
+
+/** One of `lines` in GET /accounting/vouchers/:id. */
+export interface VoucherDetailLine {
+  id:           string
+  line_no:      number
+  account_id:   string
+  account_name: string | null
+  account_code: string | null
+  description:  string | null
+  debit:        DecimalValue
+  credit:       DecimalValue
+}
+
+/** GET /accounting/vouchers/:id (backend VoucherService.get). Only the fields the app relies on are listed. */
+export interface VoucherDetailResponse {
+  voucher:       VoucherDetailHeader
+  lines:         VoucherDetailLine[]
+  /** null until the voucher is posted. */
+  journal_entry: Record<string, unknown> | null
+  journal_lines: Array<Record<string, unknown>>
+  accounting:    VoucherAccountingRef
+}
+
 /** Current accounting reference of a voucher (see backend services/currentEntry.js). */
 export interface VoucherAccountingRef {
   /** Internal anchor that owns the CURRENT journal entry (the voucher's own id if never edited). */

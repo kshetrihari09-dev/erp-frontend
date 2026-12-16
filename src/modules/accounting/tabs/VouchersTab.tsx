@@ -1,12 +1,13 @@
 import FiscalYearHint, { useFiscalYearCheck } from '@/components/forms/FiscalYearHint'
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { useForm, useFieldArray } from 'react-hook-form'
 import { Plus, Trash2, CheckCircle2, RotateCcw, Printer, Pencil, XCircle } from 'lucide-react'
 import { accountingAPI, partiesAPI } from '@/services/api'
+import { runWithSignal } from '@/services/requestSignal'
 import useUIStore from '@/store/uiStore'
 import useAuthStore from '@/store/authStore'
 import { usePermission } from '@/hooks/usePermission'
-import { Button, Modal, Badge, Pagination, SkeletonRows, Empty, SearchInput } from '@/components/ui'
+import { Button, Modal, Badge, Pagination, SkeletonRows, Empty, SearchInput, Spinner } from '@/components/ui'
 import VoucherEditPasswordDialog from '@/components/forms/VoucherEditPasswordDialog'
 import { fmt } from '@/utils'
 import { formatDisplayDate } from '@/utils/dateSystem'
@@ -14,9 +15,13 @@ import DateSystemInput from '@/components/shared/DateSystemInput'
 import { VOUCHER_TYPES } from '@/constants'
 import { PrintPreviewModal } from '@/components/print'
 import type { PrintData } from '@/components/print'
-import type { Voucher, Account, Party } from '@/types'
+import type { Voucher, Account, Party, VoucherDetailLine, VoucherDetailResponse } from '@/types'
 
 const LIMIT = 20
+
+/** Sums one side in paisa: the server sends amounts as strings, and adding floats drifts. */
+const sumSide = (lines: VoucherDetailLine[], side: 'debit' | 'credit') =>
+  lines.reduce((paisa, l) => paisa + Math.round(Number(l[side]) * 100), 0) / 100
 
 interface VouchersTabProps {
   /** Optional: lets the parent surface the live row count (e.g. a tab badge) without altering data-fetch logic. */
@@ -40,7 +45,10 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
   const [statusFilter, setStatusFilter] = useState('')
   const [loading,  setLoading]  = useState(false)
   const [modal,    setModal]    = useState(false)
-  const [detail,   setDetail]   = useState<Voucher | null>(null)
+  // Detail popup: `detailTarget` is the clicked row (opens the popup), `detail` is the server's answer.
+  const [detailTarget, setDetailTarget] = useState<Voucher | null>(null)
+  const [detail,       setDetail]       = useState<VoucherDetailResponse | null>(null)
+  const detailRequest = useRef<AbortController | null>(null)   // set while a detail fetch is in flight
   // Password confirmation step for editing a POSTED voucher (voucher pending confirmation).
   const [passwordTarget, setPasswordTarget] = useState<Voucher | null>(null)
   // Unlocked and ready to edit — carries the mandatory reason captured in the password dialog.
@@ -78,6 +86,36 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
 
   // External trigger (e.g. top-bar "+ New Voucher") opens the same existing modal.
   useEffect(() => { if (openSignal) setModal(true) }, [openSignal])
+
+  async function openDetail(row: Voucher) {
+    if (detailRequest.current) return   // one detail request at a time
+    const request = new AbortController()
+    detailRequest.current = request
+    setDetail(null)
+    setDetailTarget(row)
+    try {
+      const r = await runWithSignal(request.signal, () => accountingAPI.voucher(row.id))
+      if (request.signal.aborted) return
+      const data = r.data.data
+      if (!data?.voucher || !Array.isArray(data.lines)) throw new Error('The server returned an unexpected response')
+      setDetail(data)
+    } catch (e: any) {
+      if (request.signal.aborted) return   // the user closed the popup: nothing to report
+      setDetailTarget(null)
+      error('Could not load voucher', e?.message)
+    } finally {
+      if (detailRequest.current === request) detailRequest.current = null
+    }
+  }
+
+  function closeDetail() {
+    detailRequest.current?.abort()
+    detailRequest.current = null
+    setDetailTarget(null)
+    setDetail(null)
+  }
+
+  useEffect(() => () => detailRequest.current?.abort(), [])
 
   async function postVoucher(id: string) {
     try { await accountingAPI.postVoucher(id); success('Voucher posted'); load() }
@@ -125,7 +163,7 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
                 : vouchers.length
                   ? vouchers.map(v => (
                       <tr key={v.id} className="clickable"
-                        onClick={() => accountingAPI.voucher(v.id).then(r => setDetail(r.data.data)).catch(() => {})}>
+                        onClick={() => openDetail(v)}>
                         <td className="td-mono text-brand acc-rt-head">
                           {v.voucher_no}
                           {v.is_edited && (
@@ -201,44 +239,48 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
       </Modal>
 
       {/* Voucher detail modal */}
-      <Modal open={!!detail} onClose={() => setDetail(null)} title={detail ? `${detail.voucher_type} — ${detail.voucher_no}` : ''} size="lg">
-        {detail && (
+      <Modal open={!!detailTarget} onClose={closeDetail} size="lg"
+        title={detail ? `${detail.voucher.voucher_type} — ${detail.voucher.voucher_no}` : detailTarget ? `Voucher — ${detailTarget.voucher_no}` : ''}>
+        {!detail ? (
+          <div role="status" className="flex items-center justify-center gap-2 py-10 text-sm text-[var(--text-3)]">
+            <Spinner /> Loading voucher…
+          </div>
+        ) : (
           <div>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4">
-              {[
-                ['Date',    formatDisplayDate(detail.voucher_date, dateMode)],
-                ['Status',  ''],
-                ['Party',   detail.party_name || '—'],
-                ['Narration',detail.narration || '—'],
-              ].map(([l,v], i) => (
-                <div key={i} className="bg-[var(--surface-2)] rounded-lg p-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-[var(--text-4)] mb-1">{l}</div>
-                  {l === 'Status'
-                    ? <Badge status={detail.status}/>
-                    : <div className="font-semibold text-sm">{v}</div>
-                  }
+              {([
+                ['Voucher No', detail.voucher.voucher_no],
+                ['Type',       detail.voucher.voucher_type],
+                ['Date',       formatDisplayDate(detail.voucher.voucher_date, dateMode)],
+                ['Status',     <Badge status={statusOf(detail.voucher)}/>],
+                ['Party',      detail.voucher.party_name || '—'],
+                ['Narration',  detail.voucher.narration || '—'],
+              ] as const).map(([label, value]) => (
+                <div key={label} className="bg-[var(--surface-2)] rounded-lg p-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-[var(--text-4)] mb-1">{label}</div>
+                  <div className="font-semibold text-sm break-words">{value}</div>
                 </div>
               ))}
             </div>
             <div className="text-xs font-bold uppercase tracking-wide text-[var(--text-4)] mb-2">Journal Lines</div>
-            <div className="table-card">
+            <div className="table-card overflow-x-auto">
               <table className="erp-table items-table">
                 <thead><tr><th>Account</th><th>Description</th><th className="td-right">Debit</th><th className="td-right">Credit</th></tr></thead>
                 <tbody>
-                  {(detail.lines || []).map((l, i) => (
-                    <tr key={i}>
+                  {detail.lines.map(l => (
+                    <tr key={l.id}>
                       <td className="font-medium">{l.account_name || l.account_id}</td>
                       <td className="text-[var(--text-3)]">{l.description || '—'}</td>
-                      <td className="td-right text-red-600">{l.debit > 0 ? fmt(l.debit) : '—'}</td>
-                      <td className="td-right text-green-700">{l.credit > 0 ? fmt(l.credit) : '—'}</td>
+                      <td className="td-right text-red-600">{Number(l.debit) > 0 ? fmt(l.debit) : '—'}</td>
+                      <td className="td-right text-green-700">{Number(l.credit) > 0 ? fmt(l.credit) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr>
                     <td colSpan={2} className="text-right font-bold text-sm pr-3">TOTAL</td>
-                    <td className="td-right font-bold text-red-600">{fmt((detail.lines||[]).reduce((s,l)=>s+l.debit,0))}</td>
-                    <td className="td-right font-bold text-green-700">{fmt((detail.lines||[]).reduce((s,l)=>s+l.credit,0))}</td>
+                    <td className="td-right font-bold text-red-600">{fmt(sumSide(detail.lines, 'debit'))}</td>
+                    <td className="td-right font-bold text-green-700">{fmt(sumSide(detail.lines, 'credit'))}</td>
                   </tr>
                 </tfoot>
               </table>
