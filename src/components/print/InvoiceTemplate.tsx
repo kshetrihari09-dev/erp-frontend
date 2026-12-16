@@ -16,6 +16,7 @@ import { formatDisplayDate } from '@/utils/dateSystem'
 import useUIStore from '@/store/uiStore'
 import type { Company } from '@/types'
 import { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
+import { profileOf, resolveDocTitle, resolveLayout, columnApplies } from './documentProfile'
 import { saleBalancesOf, formatBalanceRs } from './saleBalances'
 import PharmaInvoiceTemplate from './PharmaInvoiceTemplate'
 import BoxedInvoiceTemplate from './BoxedInvoiceTemplate'
@@ -117,17 +118,6 @@ export interface PrintItem {
   unit?:        string
 }
 
-const TYPE_LABELS: Record<string, string> = {
-  SALE:             'TAX INVOICE',
-  PURCHASE:         'PURCHASE BILL',
-  RECEIPT:          'RECEIPT VOUCHER',
-  PAYMENT:          'PAYMENT VOUCHER',
-  JOURNAL:          'JOURNAL VOUCHER',
-  RETURN:           'RETURN NOTE',
-  SALE_RETURN:      'SALES RETURN NOTE',
-  PURCHASE_RETURN:  'PURCHASE RETURN NOTE',
-}
-
 const FONT_SIZES = { small: '11px', medium: '13px', large: '15px' }
 const FONT_SIZES_TH = { small: '9px',  medium: '10px', large: '11px' }
 
@@ -155,10 +145,11 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
     ? FONT_SIZES[tpl.fontSize]
     : FONT_SIZES_TH[tpl.fontSize]
 
-  // Computed docTitle: use tpl.docTitle or fallback to type label
-  const docTitle = tpl.docTitle?.trim()
-    ? tpl.docTitle
-    : TYPE_LABELS[data.type] || data.type
+  // Document title: this document type's own override from Settings, else its own default (see documentProfile.ts)
+  const docTitle = resolveDocTitle(tpl, data.type)
+  const profile  = profileOf(data.type)
+  const showBonusCol = tpl.showBonus && columnApplies(profile, 'bonus', data.items)
+  const showCCCol    = tpl.showCC    && columnApplies(profile, 'cc', data.items)
 
   const s = {
     wrap: {
@@ -289,6 +280,9 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
 
       {/* ── Company header ──────────────────────────────────────────────── */}
       <div style={s.header}>
+        {tpl.showLogo && (co as any)?.logo_url && (
+          <img src={(co as any).logo_url} alt="" style={{ display: 'block', margin: '0 auto 4px', maxWidth: isA4 ? 80 : 48, maxHeight: isA4 ? 70 : 40, objectFit: 'contain' }} />
+        )}
         {tpl.showCompanyName && co?.name && (
           <div style={s.companyName}>{co.name}</div>
         )}
@@ -325,7 +319,7 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
             {data.partyName && (
               <>
                 <div style={{ fontSize: '10px', color: '#666', marginBottom: '2px' }}>
-                  {data.type === 'SALE' || data.type === 'SALE_RETURN' ? 'Bill To' : 'Vendor'}
+                  {profile.partyHeading}
                 </div>
                 <div style={{ fontWeight: 'bold', fontSize: '13px', color: '#000' }}>{data.partyName}</div>
                 {data.partyAddress && <div style={{ fontSize: '11px', color: '#333' }}>{data.partyAddress}</div>}
@@ -338,7 +332,7 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
             <table style={{ fontSize: '11px' }}>
               <tbody>
                 <tr>
-                  <td style={s.metaLabel}>{data.offlinePending ? 'Offline Ref:' : data.type === 'SALE_RETURN' || data.type === 'PURCHASE_RETURN' ? 'Return No:' : 'Invoice No:'}</td>
+                  <td style={s.metaLabel}>{data.offlinePending ? 'Offline Ref:' : `${profile.numberLabel}:`}</td>
                   <td style={s.metaVal}>{data.voucherNo}</td>
                 </tr>
                 <tr>
@@ -359,7 +353,7 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
                 )}
                 {data.referenceNo && (
                   <tr>
-                    <td style={s.metaLabel}>{data.type === 'SALE_RETURN' ? 'Original Invoice:' : data.type === 'PURCHASE_RETURN' ? 'Original Bill:' : 'Ref:'}</td>
+                    <td style={s.metaLabel}>{profile.referenceLabel || 'Ref'}:</td>
                     <td style={s.metaVal}>{data.referenceNo}</td>
                   </tr>
                 )}
@@ -372,6 +366,7 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
           <div><b>{data.offlinePending ? 'Offline Ref:' : 'No:'}</b> {data.voucherNo} &nbsp; <b>Date:</b> {formatDisplayDate(data.date, dateMode)}</div>
           {tpl.showDateBS && data.dateBS && <div><b>BS:</b> {data.dateBS}</div>}
           {data.partyName   && <div><b>Party:</b> {data.partyName}</div>}
+          {data.referenceNo && <div><b>{profile.referenceLabel || 'Ref'}:</b> {data.referenceNo}</div>}
           {data.paymentMode && <div style={{ textTransform: 'capitalize' }}><b>Mode:</b> {data.paymentMode}</div>}
         </div>
       )}
@@ -386,9 +381,9 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
               {!isThermal && tpl.showBatch  && <th style={{ ...s.th, width: '65px' }}>Batch</th>}
               {!isThermal && tpl.showExpiry && <th style={{ ...s.th, width: '65px' }}>Expiry</th>}
               <th style={{ ...s.th, width: '40px', textAlign: 'right' }}>Qty</th>
-              {!isThermal && tpl.showBonus  && <th style={{ ...s.th, width: '40px', textAlign: 'right' }}>Bonus</th>}
+              {!isThermal && showBonusCol && <th style={{ ...s.th, width: '40px', textAlign: 'right' }}>Bonus</th>}
               <th style={{ ...s.th, width: '70px', textAlign: 'right' }}>Rate</th>
-              {!isThermal && tpl.showCC     && <th style={{ ...s.th, width: '55px', textAlign: 'right' }}>CC Amt</th>}
+              {!isThermal && showCCCol    && <th style={{ ...s.th, width: '55px', textAlign: 'right' }}>CC Amt</th>}
               <th style={{ ...s.th, width: '80px', textAlign: 'right', borderRight: 'none' }}>Amount</th>
             </tr>
           </thead>
@@ -412,11 +407,11 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
                   <td style={s.td}>{item.expiry || '—'}</td>
                 )}
                 <td style={{ ...s.td, textAlign: 'right' }}>{item.qty}</td>
-                {!isThermal && tpl.showBonus && (
+                {!isThermal && showBonusCol && (
                   <td style={{ ...s.td, textAlign: 'right' }}>{item.bonus || '—'}</td>
                 )}
                 <td style={{ ...s.td, textAlign: 'right' }}>{fmt(item.rate)}</td>
-                {!isThermal && tpl.showCC && (
+                {!isThermal && showCCCol && (
                   <td style={{ ...s.td, textAlign: 'right' }}>
                     {item.cc_amount ? fmt(item.cc_amount) : '—'}
                   </td>
@@ -530,28 +525,23 @@ const StandardInvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>
 
 /**
  * Public entry point (used by the print preview, Settings preview and cloud backup).
- * Picks the layout chosen in Settings → Printing: the Pharma / Boxed layout for A4 SALE invoices when
- * `tpl.layout` is 'pharma' / 'boxed'; everything else (default, thermal, vouchers, purchases…) renders the
- * standard layout exactly as before.
+ * Picks the layout chosen in Settings → Printing for ANY transaction document (Sales, Purchase, Sales Return, Purchase
+ * Return) — the layouts adapt their headings, party / reference labels, columns and totals to the document through
+ * documentProfile.ts. A layout that cannot print this document / paper size (e.g. an A4 layout on a thermal roll) falls
+ * back to Standard explicitly: resolveLayout() reports why, and the print preview + Settings show it (never silent).
  */
 // eslint-disable-next-line react/display-name
 const InvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>((props, ref) => {
-  const layout = props.tpl?.layout
   const size = props.size ?? 'a4'
-  const eligible = size === 'a4'
-    && props.data.type === 'SALE'
-    && (props.data.items?.length ?? 0) > 0
-  const layoutEl = (r: React.Ref<HTMLDivElement> | undefined, copyLabel: string | undefined) => {
-    if (eligible && layout === 'pharma') return <PharmaInvoiceTemplate ref={r} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
-    if (eligible && layout === 'commercial') return <CommercialInvoiceTemplate ref={r} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
-    if (eligible && layout === 'soldto') return <SoldToInvoiceTemplate ref={r} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
-    if (eligible && layout === 'boxed')  return <BoxedInvoiceTemplate  ref={r} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
-    return <StandardInvoiceTemplate ref={r} {...props} copyLabel={copyLabel} />
-  }
-
+  const { layout } = resolveLayout(props.tpl?.layout, props.data.type, size === 'a4' ? 'a4' : size, (props.data.items?.length ?? 0) > 0)
+  const copyLabel = props.copyLabel
   // The label (if any) is drawn INSIDE each layout, as its first top-right line (see PrintLabelLine), so there is no wrapper:
   // the ref is still the layout's own root, which print / PDF clone.
-  return layoutEl(ref, props.copyLabel)
+  if (layout === 'pharma')      return <PharmaInvoiceTemplate ref={ref} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
+  if (layout === 'commercial')  return <CommercialInvoiceTemplate ref={ref} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
+  if (layout === 'soldto')      return <SoldToInvoiceTemplate ref={ref} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
+  if (layout === 'boxed')       return <BoxedInvoiceTemplate ref={ref} data={props.data} copyLabel={copyLabel} tpl={props.tpl} />
+  return <StandardInvoiceTemplate ref={ref} {...props} copyLabel={copyLabel} />
 })
 
 export default InvoiceTemplate

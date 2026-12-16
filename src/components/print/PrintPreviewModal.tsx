@@ -41,6 +41,7 @@ import { usePrint, type PrintSize } from './usePrint'
 import { usePrintResponsive } from './usePrintResponsive'
 import { type PrintData } from './InvoiceTemplate'
 import InvoicePaper, { tplSizeToPrintSize, resolvePrintData } from './InvoicePaper'
+import { resolveLayout } from './documentProfile'
 import { ControlsPanel, Kbd, iconBtnStyle } from './PrintPreviewControls'
 import { MobileHeader, MobileBottomBar, MoreSheet } from './PrintPreviewMobile'
 import { Z } from '@/styles/zIndex'
@@ -232,6 +233,10 @@ export default function PrintPreviewModal({
   // Use template primaryColor if defined, else fall back to type colour
   const typeColor = tpl.primaryColor || TYPE_COLORS[printData.type] || '#334155'
 
+  // The layout chosen in Settings → Printing can be unusable for this paper size / document (e.g. an A4 layout on a thermal
+  // roll). The invoice then prints Standard — say so here instead of silently ignoring the selection.
+  const layoutNote = resolveLayout(tpl.layout, printData.type, size, (printData.items?.length ?? 0) > 0).fallbackReason
+
   // Vertical stacking applies to both tablet (panel below preview) and
   // mobile (fullscreen, bottom bar instead of a panel)
   const stacked = isTablet || isMobile
@@ -310,8 +315,16 @@ export default function PrintPreviewModal({
                 display: 'flex', justifyContent: 'center', alignItems: 'flex-start',
                 WebkitOverflowScrolling: 'touch',
               }}>
-                {/* Shared with Settings → Printing, so the two previews cannot drift apart (see InvoicePaper.tsx) */}
-                <InvoicePaper ref={printRef} data={printData} size={size} tpl={tpl} isMobile={isMobile} />
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', minWidth: 0 }}>
+                  {layoutNote && (
+                    <div role="status" data-testid="layout-fallback-note" className="no-print"
+                      style={{ width: '100%', maxWidth: 'min(210mm,100%)', boxSizing: 'border-box', marginBottom: 8, padding: '6px 10px', borderRadius: 6, background: '#fef3c7', color: '#92400e', fontSize: 11, lineHeight: 1.4 }}>
+                      {layoutNote}
+                    </div>
+                  )}
+                  {/* Shared with Settings → Printing, so the two previews cannot drift apart (see InvoicePaper.tsx) */}
+                  <InvoicePaper ref={printRef} data={printData} size={size} tpl={tpl} isMobile={isMobile} />
+                </div>
               </div>
 
               {/* Controls: right sidebar (desktop) or full-width panel (tablet) */}

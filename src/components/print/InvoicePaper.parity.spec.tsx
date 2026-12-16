@@ -44,7 +44,7 @@ describe('Settings preview == Sales print preview', () => {
   })
 
   test('same for Thermal 80mm and for non-default template options', () => {
-    useTemplateStore.getState().setTemplate({ paperSize: 'thermal', primaryColor: '#16a34a', showBatch: false, fontSize: 'large', docTitle: 'CASH MEMO' })
+    useTemplateStore.getState().setTemplate({ paperSize: 'thermal', primaryColor: '#16a34a', showBatch: false, fontSize: 'large', docTitles: { SALE: 'CASH MEMO' } })
     const settings = render(<TemplateTab />); const sIn = invoiceRoot(settings.container); settings.unmount()
     const modal = render(<PrintPreviewModal data={DEMO_PRINT_DATA} open onClose={() => {}} />); const mIn = invoiceRoot(document.body)
     expect(norm(sIn.outerHTML)).toBe(norm(mIn.outerHTML)); expect(sIn.outerHTML).toContain('CASH MEMO')

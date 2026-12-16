@@ -2,6 +2,10 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { STORAGE_KEYS } from '@/constants'
 
+/** The four transaction documents that share the printing pipeline. */
+export type DocKind = 'SALE' | 'PURCHASE' | 'SALE_RETURN' | 'PURCHASE_RETURN'
+export type TemplateLayout = 'standard' | 'pharma' | 'boxed' | 'soldto' | 'commercial'
+
 export interface TemplateConfig {
   // Header
   showLogo:        boolean
@@ -10,7 +14,10 @@ export interface TemplateConfig {
   showPhone:       boolean
   showPAN:         boolean
   // Document
-  docTitle:        string
+  /** Per-document title overrides (Settings → Printing → Document Titles). A missing / blank entry means "use that
+   *  document's own default" (TAX INVOICE, PURCHASE BILL, SALES RETURN NOTE, PURCHASE RETURN NOTE) — one document's
+   *  title never affects another. Replaces the old single global `docTitle`, which overrode every document type. */
+  docTitles:       Partial<Record<DocKind, string>>
   showDateBS:      boolean
   // Columns
   showBatch:       boolean
@@ -23,8 +30,9 @@ export interface TemplateConfig {
   showThankYou:    boolean
   thankYouMessage: string 
   // Style
-  /** Which invoice layout prints: 'standard' (original), 'pharma' or 'boxed' (extra A4 sale-invoice layouts). */
-  layout:          'standard' | 'pharma' | 'boxed' | 'soldto' | 'commercial'
+  /** Which invoice layout prints: 'standard' (original) or one of the advanced A4 layouts. Which layouts a given
+   *  document / paper size can use is decided in components/print/documentProfile.ts (layoutSupport). */
+  layout:          TemplateLayout
   fontSize:        'small' | 'medium' | 'large'
   primaryColor:    string
   paperSize:       'A4' | 'thermal' | 'A5'
@@ -41,7 +49,7 @@ export const DEFAULT_TPL: TemplateConfig = {
   showAddress:     true,
   showPhone:       true,
   showPAN:         true,
-  docTitle:        'INVOICE',
+  docTitles:       {},
   showDateBS:      true,
   showBatch:       true,
   showExpiry:      true,
@@ -59,6 +67,29 @@ export const DEFAULT_TPL: TemplateConfig = {
   marginMM:        10,
   footerText:      '',
   duplicateLabel:  'DUPLICATE',
+}
+
+const DOC_KINDS: DocKind[] = ['SALE', 'PURCHASE', 'SALE_RETURN', 'PURCHASE_RETURN']
+
+/**
+ * Upgrades a persisted template saved before per-document titles existed. The old single `docTitle` was applied to every
+ * document: its default value 'INVOICE' (and blank) meant "no custom title", so it is dropped — each document then prints
+ * its own default. A genuinely customised old title is kept for Sales only (where it was most visibly used) rather than
+ * leaking onto purchases and returns.
+ */
+export function migrateTemplate(saved: any): Partial<TemplateConfig> {
+  if (!saved || typeof saved !== 'object') return {}
+  const { docTitle, ...rest } = saved
+  const titles: Partial<Record<DocKind, string>> = {}
+  if (rest.docTitles && typeof rest.docTitles === 'object') {
+    for (const k of DOC_KINDS) {
+      const v = rest.docTitles[k]
+      if (typeof v === 'string' && v.trim()) titles[k] = v
+    }
+  } else if (typeof docTitle === 'string' && docTitle.trim() && docTitle.trim().toUpperCase() !== 'INVOICE') {
+    titles.SALE = docTitle.trim()
+  }
+  return { ...rest, docTitles: titles }
 }
 
 interface TemplateState {
@@ -80,7 +111,7 @@ const useTemplateStore = create<TemplateState>()(
       merge: (persisted, current) => ({
         ...current,
         ...(persisted as Partial<TemplateState>),
-        activeTemplate: { ...current.activeTemplate, ...(persisted as any)?.activeTemplate },
+        activeTemplate: { ...current.activeTemplate, ...migrateTemplate((persisted as any)?.activeTemplate) },
       }),
     }
   )

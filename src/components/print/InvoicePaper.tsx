@@ -62,7 +62,7 @@ interface InvoicePaperProps {
 
 // eslint-disable-next-line react/display-name
 const InvoicePaper = forwardRef<HTMLDivElement, InvoicePaperProps>(({ data, size, tpl, isMobile = false, width }, ref) => (
-  <div style={{
+  <div data-invoice-paper style={{
     background: '#fff', borderRadius: 8, boxShadow: '0 2px 12px rgba(0,0,0,0.1)',
     padding: size === 'a4' ? (isMobile ? 10 : 16) : (isMobile ? 6 : 10),
     width: width ?? '100%',

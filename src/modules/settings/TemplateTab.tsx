@@ -11,41 +11,19 @@ import {
   Eye, RotateCcw, Download, Printer,
   ToggleLeft, ToggleRight, SlidersHorizontal,
 } from 'lucide-react'
-import useTemplateStore, { DEFAULT_TPL, type TemplateConfig } from '@/store/templateStore'
-import { type PrintData } from '@/components/print/InvoiceTemplate'
+import useTemplateStore, { type TemplateConfig, type DocKind } from '@/store/templateStore'
 import InvoicePaper, { tplSizeToPrintSize, resolvePrintData, salesPreviewCardWidth } from '@/components/print/InvoicePaper'
 import { usePrintResponsive } from '@/components/print/usePrintResponsive'
 import useAuthStore from '@/store/authStore'
 import { usePrint } from '@/components/print/usePrint'
+import { DOC_KINDS, DOC_PROFILES, LAYOUT_LABELS, layoutSupport, resolveDocTitle } from '@/components/print/documentProfile'
+import { DEMO_BY_KIND, DEMO_SALE } from './demoPrintData'
 
 /* ── Demo print data for live preview ──────────────────────────────────── */
-// Shaped like what the Sales page hands to the print modal after a sale is saved (see SalesPage → setPrintData): no `company`
-// (merged in from the session by resolvePrintData, exactly as the modal does) and no `dateBS` (Sales does not pass one).
-const DEMO_AD_DATE = new Date().toISOString().split('T')[0]
-export const DEMO_PRINT_DATA: PrintData = {
-  voucherNo:    'INV-2081-0042',
-  type:         'SALE',
-  date:         DEMO_AD_DATE,
-  partyName:    'Bishal Prahamic Upchar Kendra',
-  partyAddress: 'Badsudawa, Butwal',
-  partyPhone:   '071-540123',
-  partyPan:     '608980061',
-  paymentMode:  'cash',
-  narration:    'Regular monthly supply',
-  extra:        { partyCode: '1144', partyAddress: 'Badsudawa, Butwal', partyPhone: '071-540123', partyPan: '608980061' },
-  items: [
-    { product_name: 'Paracetamol 500mg', batch_no: 'B001', expiry: '06/26', qty: 10, bonus: 1, rate: 12, cc_pct: 2, cc_amount: 2.4, amount: 120, mrp: 15 },
-    { product_name: 'Amoxicillin 250mg', batch_no: 'B002', expiry: '12/26', qty: 5,  bonus: 0, rate: 45, cc_pct: 0, cc_amount: 0,   amount: 225, mrp: 55 },
-    { product_name: 'Cetirizine 10mg',   batch_no: 'B003', expiry: '03/27', qty: 20, bonus: 2, rate: 8,  cc_pct: 1, cc_amount: 1.6, amount: 160, mrp: 10 },
-  ],
-  subtotal:   505,
-  discountAmt:  5,
-  ccAmount:     4,
-  netTotal:   504,
-  paidAmount: 504,
-  dueAmount:    0,
-}
-
+// One realistic sample per document type (Sales / Purchase / Sales Return / Purchase Return), built by the same functions the
+// real pages use — see demoPrintData.ts. DEMO_PRINT_DATA stays exported as the Sales sample.
+export const DEMO_PRINT_DATA = DEMO_SALE
+export { DEMO_BY_KIND }
 
 /* ── Fit-to-width preview ──────────────────────────────────────────────────
  * The invoice is laid out at EXACTLY the width the Sales print modal gives it on this screen (salesPreviewCardWidth), so
@@ -122,14 +100,22 @@ export default function TemplateTab() {
   const [view, setView] = useState<'settings' | 'preview'>('settings')
   const company = useAuthStore(s => s.company)
   const { width: viewportW, isMobile } = usePrintResponsive()
+  // Which document the live preview (and Test Print) shows. The template settings are shared by all four; this only picks the sample.
+  const [previewKind, setPreviewKind] = useState<DocKind>('SALE')
+  const demo = DEMO_BY_KIND[previewKind]
   const printSize = tplSizeToPrintSize(tpl.paperSize)
   const naturalW  = Math.round(salesPreviewCardWidth(printSize, viewportW))
   const { hostRef, paperRef, scale, boxH } = useFitScale(naturalW)
   // Same data shape + company merge the print modal applies on the Sales page
-  const previewData = resolvePrintData(DEMO_PRINT_DATA, company)
+  const previewData = resolvePrintData(demo, company)
 
   function set<K extends keyof TemplateConfig>(key: K, val: TemplateConfig[K]) {
     setTemplate({ [key]: val })
+  }
+
+  /** Sets ONE document's title; the other documents' titles are left exactly as they were. */
+  function setDocTitle(kind: DocKind, value: string) {
+    setTemplate({ docTitles: { ...(tpl.docTitles || {}), [kind]: value } })
   }
 
   function handleTestPrint() {
@@ -137,10 +123,10 @@ export default function TemplateTab() {
     print(printRef, {
       size:      printSize,
       copies:    tpl.copies || 1,
-      voucherNo: DEMO_PRINT_DATA.voucherNo,
-      type:      DEMO_PRINT_DATA.type,
-      date:      DEMO_PRINT_DATA.date,
-      amount:    DEMO_PRINT_DATA.netTotal,
+      voucherNo: demo.voucherNo,
+      type:      demo.type,
+      date:      demo.date,
+      amount:    demo.netTotal,
       marginMM:  tpl.marginMM,
       duplicateLabel: tpl.duplicateLabel,
     })
@@ -183,6 +169,7 @@ export default function TemplateTab() {
           {/* ── Header section ─────────────────────────────────────────── */}
           <SectionHead>Company Header</SectionHead>
           <div className="tpl-group">
+            <ToggleRow label="Company Logo"    value={tpl.showLogo}        onChange={v => set('showLogo', v)} description="Shown when the company has a logo" />
             <ToggleRow label="Company Name"    value={tpl.showCompanyName} onChange={v => set('showCompanyName', v)} />
             <ToggleRow label="Address"         value={tpl.showAddress}     onChange={v => set('showAddress', v)} />
             <ToggleRow label="Phone Number"    value={tpl.showPhone}       onChange={v => set('showPhone', v)} />
@@ -193,14 +180,20 @@ export default function TemplateTab() {
           <SectionHead>Document</SectionHead>
           <div className="tpl-group">
             <div className="tpl-field">
-              <label className="tpl-label">Document Title</label>
-              <input
-                className="erp-input"
-                value={tpl.docTitle}
-                placeholder="e.g. TAX INVOICE"
-                onChange={e => set('docTitle', e.target.value)}
-              />
-              <p className="tpl-hint">Leave blank to use default (TAX INVOICE, PURCHASE BILL, etc.)</p>
+              <label className="tpl-label">Document Titles</label>
+              {DOC_KINDS.map(k => (
+                <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                  <span className="tpl-hint" style={{ width: 112, flexShrink: 0, margin: 0 }}>{DOC_PROFILES[k].label}</span>
+                  <input
+                    className="erp-input"
+                    aria-label={`${DOC_PROFILES[k].label} title`}
+                    value={tpl.docTitles?.[k] ?? ''}
+                    placeholder={DOC_PROFILES[k].defaultTitle}
+                    onChange={e => setDocTitle(k, e.target.value)}
+                  />
+                </div>
+              ))}
+              <p className="tpl-hint">Each document keeps its own title: leave a field blank to use its default (shown in grey). Changing one never changes another.</p>
             </div>
             <ToggleRow label="Show Bikram Sambat Date" value={tpl.showDateBS} onChange={v => set('showDateBS', v)} description="Displays BS date alongside AD date" />
           </div>
@@ -258,24 +251,29 @@ export default function TemplateTab() {
             <div className="tpl-field">
               <label className="tpl-label">Invoice Layout</label>
               <div className="tpl-radio-group">
-                {([
-                  { v: 'standard', l: 'Standard' },
-                  { v: 'pharma',   l: 'Pharma (detailed)' },
-                  { v: 'boxed',    l: 'Distributor (boxed)' },
-                  { v: 'soldto',   l: 'Manufacturer (Sold To)' },
-                  { v: 'commercial', l: 'Commercial (Formulation)' },
-                ] as const).map(({ v, l }) => (
-                  <button
-                    key={v}
-                    type="button"
-                    className={`tpl-radio-btn ${(tpl.layout || 'standard') === v ? 'tpl-radio-btn--active' : ''}`}
-                    onClick={() => set('layout', v)}
-                  >
-                    {l}
-                  </button>
-                ))}
+                {(Object.keys(LAYOUT_LABELS) as (keyof typeof LAYOUT_LABELS)[]).map(v => {
+                  const sup = layoutSupport(v, previewKind, printSize)
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      disabled={!sup.ok}
+                      title={sup.ok ? undefined : sup.reason}
+                      aria-disabled={!sup.ok}
+                      style={sup.ok ? undefined : { opacity: 0.45, cursor: 'not-allowed' }}
+                      className={`tpl-radio-btn ${(tpl.layout || 'standard') === v ? 'tpl-radio-btn--active' : ''}`}
+                      onClick={() => set('layout', v)}
+                    >
+                      {LAYOUT_LABELS[v]}
+                    </button>
+                  )
+                })}
               </div>
-              <p className="tpl-hint">Pharma and Distributor (boxed) print A4 sales invoices in their own formats (Pharma: HS code, pack, M.R.P.; Distributor: ruled boxes with unit, free and MRP columns; Manufacturer: SOLD TO box with MRP, packing and payment-due lines; Commercial: boxed-PAN header, grid and Terms & Conditions in your primary colour). Other documents and thermal paper keep the standard layout.</p>
+              {(() => {
+                const chosen = layoutSupport(tpl.layout, previewKind, printSize)
+                return !chosen.ok && <p className="tpl-hint" role="status" style={{ color: '#b45309' }}>{chosen.reason}</p>
+              })()}
+              <p className="tpl-hint">The chosen layout is used for Sales, Purchase, Sales Return and Purchase Return (headings, party and reference labels, columns and totals adapt to each document). Advanced layouts are A4 only — a layout that cannot be used is greyed out and the reason shown. Pharma, Distributor and Manufacturer keep their reference black styling; Primary Colour applies to the Standard and Commercial layouts.</p>
             </div>
 
             {/* Paper size */}
@@ -379,6 +377,21 @@ export default function TemplateTab() {
           <Eye size={14} className="text-brand" />
           Live Preview
           <span className="tpl-preview-badge">Updates instantly</span>
+        </div>
+        <div className="tpl-radio-group" role="tablist" aria-label="Preview document type" style={{ padding: '8px 12px 0', flexWrap: 'wrap' }}>
+          {DOC_KINDS.map(k => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={previewKind === k}
+              className={`tpl-radio-btn ${previewKind === k ? 'tpl-radio-btn--active' : ''}`}
+              onClick={() => setPreviewKind(k)}
+              title={`Preview a ${DOC_PROFILES[k].label} document (${resolveDocTitle(tpl, k)})`}
+            >
+              {DOC_PROFILES[k].label}
+            </button>
+          ))}
         </div>
         <div className="tpl-preview-scroll" ref={hostRef}>
           <div className="tpl-preview-sizer"
