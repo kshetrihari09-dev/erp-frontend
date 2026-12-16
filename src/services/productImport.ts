@@ -7,10 +7,9 @@
  * endpoints (there is no bulk-import endpoint, and this app has no
  * dedicated bulk-write API — adding one would be a backend change).
  *
- * Current Stock / Batch / Expiry are intentionally NOT imported: changing
- * stock levels outside a real Purchase/Adjustment flow would desynchronize
- * inventory from accounting. Those columns are recognized (so a round-
- * tripped export doesn't get flagged as "unknown column") but ignored.
+ * Current Stock / Batch / Expiry are live values and are never imported.
+ * Only the separate "Opening ..." columns add stock, and only through
+ * POST /products/:id/adjust (new batch + movement + Stock Register line).
  */
 import * as XLSX from 'xlsx'
 import { productsAPI } from './api'
@@ -30,6 +29,10 @@ export interface ImportRow {
   tax_rate:       number | null
   min_stock:      number
   is_active:      boolean
+  opening_stock:  number
+  opening_batch:  string
+  opening_expiry: string
+  opening_rate:   number | null
   errors:         string[]
 }
 
@@ -38,6 +41,11 @@ export type ImportAction = 'create' | 'update' | 'error'
 export interface ImportPlanRow extends ImportRow {
   action:            ImportAction
   matchedProductId?: string
+  /** Rate that will be sent with the opening stock. */
+  effectiveRate:     number
+  /** Another batch for the new product created by this earlier row. */
+  batchOfRow?:       number
+  warning?:          string
 }
 
 export interface ImportPlan {
@@ -51,6 +59,8 @@ export interface ImportPlan {
 export interface ImportResult {
   created: number
   updated: number
+  openingAdded:  number
+  openingFailed: { rowNumber: number; name: string; message: string }[]
   failed:  { rowNumber: number; name: string; message: string }[]
 }
 
@@ -76,6 +86,16 @@ const HEADER_MAP: Record<string, string> = {
   'minimum stock':  'min_stock',
   'min stock':      'min_stock',
   'status':         'is_active',
+  'opening stock':          'opening_stock',
+  'opening qty':            'opening_stock',
+  'opening quantity':       'opening_stock',
+  'opening batch':          'opening_batch',
+  'opening batch no':       'opening_batch',
+  'opening batch number':   'opening_batch',
+  'opening expiry':         'opening_expiry',
+  'opening expiry date':    'opening_expiry',
+  'opening purchase rate':  'opening_rate',
+  'opening rate':           'opening_rate',
 }
 
 // Recognized but deliberately not imported (see file header comment).
@@ -92,11 +112,40 @@ function toStatusBool(v: unknown): boolean {
   return s !== 'inactive' && s !== 'no' && s !== 'false' && s !== '0'
 }
 
+// The export writes "—" for blank values; read it back as blank.
+const cell = (v: unknown) => { const s = String(v ?? '').trim(); return s === '—' ? '' : s }
+
+/** Returns MM/YY or MM/YYYY, '' when blank, or an error message. */
+function parseExpiry(v: unknown): { value: string; error?: string } {
+  if (typeof v === 'number') {
+    // Excel turns a typed "06/2028" into the 1st of that month; any other day means the intent was lost.
+    const d = XLSX.SSF.parse_date_code(v)
+    if (d && d.d === 1 && d.y >= 2000) return { value: `${String(d.m).padStart(2, '0')}/${d.y}` }
+    return { value: '', error: 'Opening Expiry was converted to a date by Excel; format the cell as Text and enter MM/YY' }
+  }
+  const s = cell(v)
+  if (!s) return { value: '' }
+  const m = /^(0?[1-9]|1[0-2])\/(\d{2}|\d{4})$/.exec(s)
+  return m ? { value: `${m[1].padStart(2, '0')}/${m[2]}` } : { value: s, error: 'Opening Expiry must be MM/YY or MM/YYYY' }
+}
+
+/** Blank → null; anything else must be a non-negative number that fits the database. */
+function parseAmount(v: unknown, label: string, max: number, errors: string[]): number | null {
+  const s = cell(v)
+  if (!s) return null
+  const n = toNumberOrNull(s)
+  if (n == null || !Number.isFinite(n) || n < 0 || n > max) {
+    errors.push(`${label} must be a number from 0 to ${max}`)
+    return null
+  }
+  return n
+}
+
 /** Reads a .xlsx/.xls/.csv File into an array of raw {header: value} rows. */
 async function readRows(file: File): Promise<Record<string, unknown>[]> {
   const isCsv = /\.csv$/i.test(file.name)
   const wb = isCsv
-    ? XLSX.read(await file.text(), { type: 'string' })
+    ? XLSX.read(await file.text(), { type: 'string', raw: true })
     : XLSX.read(await file.arrayBuffer(), { type: 'array' })
   const sheet = wb.Sheets[wb.SheetNames[0]]
   return XLSX.utils.sheet_to_json(sheet, { defval: '' })
@@ -117,7 +166,7 @@ export async function parseImportFile(file: File): Promise<{ rows: ImportRow[]; 
     }
 
     const errors: string[] = []
-    const name = String(mapped.name ?? '').trim()
+    const name = cell(mapped.name)
     if (!name) errors.push('Product Name is required')
 
     const sales_rate = toNumberOrNull(mapped.sales_rate)
@@ -130,15 +179,24 @@ export async function parseImportFile(file: File): Promise<{ rows: ImportRow[]; 
 
     const min_stock = toNumberOrNull(mapped.min_stock) ?? 50
 
+    const opening_stock = parseAmount(mapped.opening_stock, 'Opening Stock', 10_000_000, errors) ?? 0
+    const opening_rate  = parseAmount(mapped.opening_rate, 'Opening Purchase Rate', 99_999_999.99, errors)
+    const expiry        = parseExpiry(mapped.opening_expiry)
+    if (expiry.error) errors.push(expiry.error)
+    const opening_batch = cell(mapped.opening_batch)
+    if (opening_batch.length > 100) errors.push('Opening Batch must be 100 characters or fewer')
+    if (opening_stock > 0 && purchase_rate < 0) errors.push('Purchase Rate must be 0 or greater')
+
     return {
-      rowNumber:     i + 2, // header is row 1
+      opening_stock, opening_batch, opening_expiry: expiry.value, opening_rate,
+      rowNumber:     ((r as any).__rowNum__ ?? i + 1) + 1, // real sheet row, even after blank lines
       name,
-      generic_name:  String(mapped.generic_name ?? '').trim(),
-      company_name:  String(mapped.company_name ?? '').trim(),
-      category:      String(mapped.category ?? '').trim(),
-      item_code:     String(mapped.item_code ?? '').trim(),
-      barcode:       String(mapped.barcode ?? '').trim(),
-      unit:          String(mapped.unit ?? '').trim() || 'Strip',
+      generic_name:  cell(mapped.generic_name),
+      company_name:  cell(mapped.company_name),
+      category:      cell(mapped.category),
+      item_code:     cell(mapped.item_code),
+      barcode:       cell(mapped.barcode),
+      unit:          cell(mapped.unit) || 'Strip',
       purchase_rate,
       sales_rate,
       tax_rate,
@@ -160,19 +218,51 @@ export function buildImportPlan(rows: ImportRow[], existingProducts: Product[]):
   const byBarcode  = new Map(existingProducts.filter(p => p.barcode).map(p => [p.barcode!.trim().toLowerCase(), p]))
   const byItemCode = new Map(existingProducts.map(p => [p.item_code.trim().toLowerCase(), p]))
 
+  const byId   = new Map(existingProducts.map(p => [p.id, p]))
+  const names  = new Set(existingProducts.map(p => p.name.trim().toLowerCase()))
+  const newByBarcode = new Map<string, ImportRow>()
+  const seenOpening  = new Map<string, number>()
+
   let toCreate = 0, toUpdate = 0, toSkip = 0
   const planRows: ImportPlanRow[] = rows.map(row => {
-    if (row.errors.length) { toSkip++; return { ...row, action: 'error' } }
-
     const match = (row.barcode && byBarcode.get(row.barcode.toLowerCase()))
       || (row.item_code && byItemCode.get(row.item_code.toLowerCase()))
+    const effectiveRate = row.opening_rate || row.purchase_rate
+      || Number(match ? byId.get(match.id)?.purchase_rate : 0) || 0
+    const skip = (errors: string[]): ImportPlanRow => { toSkip++; return { ...row, errors, effectiveRate, action: 'error' } }
+    if (row.errors.length) return skip(row.errors)
 
-    if (match) { toUpdate++; return { ...row, action: 'update', matchedProductId: match.id } }
+    // The same opening line twice in one file would double the stock.
+    if (row.opening_stock > 0) {
+      const key = JSON.stringify([match ? match.id : row.barcode || row.item_code || row.name,
+        row.opening_batch, row.opening_expiry, row.opening_stock, effectiveRate]).toLowerCase()
+      const first = seenOpening.get(key)
+      if (first) return skip([`Duplicate of the opening stock on row ${first}`])
+      seenOpening.set(key, row.rowNumber)
+    }
+
+    if (match) { toUpdate++; return { ...row, effectiveRate, action: 'update', matchedProductId: match.id } }
+
+    // Extra batch of a product this file is already creating: same barcode AND name.
+    const barcode = row.barcode.toLowerCase()
+    const parent  = barcode ? newByBarcode.get(barcode) : undefined
+    if (parent && row.opening_stock > 0 && parent.name.toLowerCase() === row.name.toLowerCase()) {
+      return { ...row, effectiveRate: row.opening_rate || row.purchase_rate || parent.purchase_rate, action: 'create', batchOfRow: parent.rowNumber }
+    }
+    if (barcode && !parent) newByBarcode.set(barcode, row)
     toCreate++
-    return { ...row, action: 'create' }
+    const warning = row.opening_stock > 0 && names.has(row.name.toLowerCase())
+      ? 'A product with this name already exists, but Barcode/Product Code did not match. This creates a second product with its own stock.'
+      : undefined
+    return { ...row, effectiveRate, action: 'create', warning }
   })
 
   return { rows: planRows, toCreate, toUpdate, toSkip, unknownHeaders: [] }
+}
+
+/** Whether this row will call the stock adjustment endpoint. */
+export function receivesOpening(r: ImportPlanRow, addToExisting: boolean): boolean {
+  return r.action !== 'error' && r.opening_stock > 0 && (r.action === 'create' || addToExisting)
 }
 
 /**
@@ -183,9 +273,12 @@ export function buildImportPlan(rows: ImportRow[], existingProducts: Product[]):
 export async function runImport(
   planRows: ImportPlanRow[],
   onProgress?: (done: number, total: number) => void,
+  { addToExisting = false }: { addToExisting?: boolean } = {},
 ): Promise<ImportResult> {
   const actionable = planRows.filter(r => r.action !== 'error')
-  const result: ImportResult = { created: 0, updated: 0, failed: [] }
+  const result: ImportResult = { created: 0, updated: 0, openingAdded: 0, openingFailed: [], failed: [] }
+  const createdIds = new Map<number, string>()
+  const errorText = (e: any, fallback: string): string => e?.response?.data?.message || e?.message || fallback
 
   for (let i = 0; i < actionable.length; i++) {
     const row = actionable[i]
@@ -203,20 +296,45 @@ export async function runImport(
       ...(row.tax_rate != null ? { tax_rate: row.tax_rate } : {}),
     }
 
-    try {
-      if (row.action === 'update' && row.matchedProductId) {
-        await productsAPI.update(row.matchedProductId, payload)
-        result.updated++
-      } else {
-        await productsAPI.create(payload)
-        result.created++
+    let productId: string | undefined
+    if (row.batchOfRow) {
+      productId = createdIds.get(row.batchOfRow)
+    } else {
+      try {
+        if (row.action === 'update' && row.matchedProductId) {
+          await productsAPI.update(row.matchedProductId, payload)
+          productId = row.matchedProductId
+          result.updated++
+        } else {
+          const res: any = await productsAPI.create(payload)
+          productId = res?.data?.data?.id
+          if (productId) createdIds.set(row.rowNumber, productId)
+          result.created++
+        }
+      } catch (e) {
+        result.failed.push({ rowNumber: row.rowNumber, name: row.name, message: errorText(e, 'Failed to save this row') })
       }
-    } catch (e: any) {
-      result.failed.push({
-        rowNumber: row.rowNumber,
-        name:      row.name,
-        message:   e?.response?.data?.message || e?.message || 'Failed to save this row',
-      })
+    }
+
+    if (receivesOpening(row, addToExisting)) {
+      const fail = (message: string) => result.openingFailed.push({ rowNumber: row.rowNumber, name: row.name, message })
+      if (!productId) {
+        fail('Not attempted: the product was not saved')
+      } else {
+        try {
+          await productsAPI.adjust(productId, {
+            qty:           row.opening_stock,
+            reason:        'Opening stock',
+            batch_no:      row.opening_batch  || undefined,
+            expiry:        row.opening_expiry || undefined,
+            purchase_rate: row.effectiveRate,
+          })
+          result.openingAdded++
+        } catch (e: any) {
+          // No response (timeout/network) means the server may still have saved it.
+          fail(errorText(e, 'Stock adjustment failed') + (e?.response ? '' : ' — check this product’s stock before retrying'))
+        }
+      }
     }
 
     onProgress?.(i + 1, actionable.length)
