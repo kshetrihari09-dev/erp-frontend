@@ -4592,10 +4592,16 @@ bsp-row--disabled { cursor: not-allowed; opacity: .55; }
 
 /* ── Page header: full-bleed handled via class instead of fixed -28px hack ── */
 .pp-header {
-  margin-left:  -28px;
+  margin-left: -28px;
   margin-right: -28px;
-  padding-left:  28px;
+  padding-left: 28px;
   padding-right: 28px;
+}
+.pp-header-inner {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
 }
 @media (max-width: 768px) {
   .pp-header {

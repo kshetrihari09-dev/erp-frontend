@@ -619,7 +619,7 @@ export function PartyPage({
     <div style={{ minHeight: '100vh' }}>
 
       {/* Page header */}
-      <div className="pp-header" style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '16px 0 16px', marginBottom: 20, position: 'sticky', top: 0, zIndex: Z.sticky }}>
+      <div className="pp-header" style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '16px 0 16px', marginBottom: 20, position: 'sticky', top: 0, zIndex: Z.base }}>
         <div className="pp-header-inner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
             <nav style={{ display: 'flex',alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--text-4)', marginBottom: 4,}}>
