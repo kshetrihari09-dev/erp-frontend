@@ -51,7 +51,7 @@ describe('Voucher detail popup', () => {
     const v = header('v1', type, status)
     api.voucher.mockResolvedValue(response(v))
     await list(v); click('NO-v1')
-    await within(popup()).findByText('Cash')
+    await within(popup()).findByText('Cash', { exact: false, selector: 'td' })
 
     expect(card('Voucher No')).toBe('NO-v1')
     expect(card('Type')).toBe(type)
@@ -61,11 +61,11 @@ describe('Voucher detail popup', () => {
     expect(card('Party')).toBe('ABC Traders')
     expect(card('Narration')).toBe('narration v1')
     expect([...popup().querySelectorAll('tbody tr')].map(cells)).toEqual([
-      ['Cash', 'first debit', '1,000.50', '—'],
+      ['Cashfirst debit', 'first debit', '1,000.50', '—'],
       ['Bank', '—', '250.25', '—'],
-      ['Receivable', 'the credit', '—', '1,250.75'],
+      ['Receivablethe credit', 'the credit', '—', '1,250.75'],
     ])
-    expect(cells(popup().querySelector('tfoot tr')!)).toEqual(['TOTAL', '1,250.75', '1,250.75'])
+    expect(cells(popup().querySelector('tfoot tr')!)).toEqual(['TOTAL', '', '1,250.75', '1,250.75'])
   })
 
   test('shows loading and sends only one request however often rows are clicked', async () => {
@@ -77,7 +77,7 @@ describe('Voucher detail popup', () => {
     expect(within(popup()).getByRole('status').textContent).toMatch(/loading/i)
     expect(api.voucher.mock.calls).toEqual([['v1']])
     answer(response(a))
-    await within(popup()).findByText('Cash')
+    await within(popup()).findByText('Cash', { exact: false, selector: 'td' })
     expect(within(popup()).queryByRole('status')).toBeNull()
   })
 
@@ -88,7 +88,7 @@ describe('Voucher detail popup', () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Could not load voucher', 'Voucher not found'))
     expect(screen.queryByRole('dialog')).toBeNull()
     click('NO-v1')
-    await within(popup()).findByText('Cash')
+    await within(popup()).findByText('Cash', { exact: false, selector: 'td' })
   })
 
   test('a response without voucher / lines is an error, not an empty popup', async () => {
@@ -106,7 +106,7 @@ describe('Voucher detail popup', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     click('NO-v2')
-    await within(popup()).findByText('Cash')
+    await within(popup()).findByText('Cash', { exact: false, selector: 'td' })
     late(response(a)); await Promise.resolve()
     expect(card('Voucher No')).toBe('NO-v2')
     expect(toast).not.toHaveBeenCalled()

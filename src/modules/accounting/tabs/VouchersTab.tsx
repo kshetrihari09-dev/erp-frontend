@@ -263,14 +263,19 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
               ))}
             </div>
             <div className="text-xs font-bold uppercase tracking-wide text-[var(--text-4)] mb-2">Journal Lines</div>
-            <div className="table-card overflow-x-auto">
-              <table className="erp-table items-table">
-                <thead><tr><th>Account</th><th>Description</th><th className="td-right">Debit</th><th className="td-right">Credit</th></tr></thead>
+            <div className="table-card">
+              {/* .erp-table is 900px wide by default and .table-card clips: let this one fit, and scroll if amounts are very long */}
+              <div className="overflow-x-auto">
+              <table className="erp-table items-table" style={{ minWidth: 0 }}>
+                <thead><tr><th>Account</th><th className="hidden sm:table-cell">Description</th><th className="td-right">Debit</th><th className="td-right">Credit</th></tr></thead>
                 <tbody>
                   {detail.lines.map(l => (
                     <tr key={l.id}>
-                      <td className="font-medium">{l.account_name || l.account_id}</td>
-                      <td className="text-[var(--text-3)]">{l.description || '—'}</td>
+                      <td className="font-medium">
+                        {l.account_name || l.account_id}
+                        {l.description && <div className="sm:hidden text-xs font-normal text-[var(--text-3)] break-words">{l.description}</div>}
+                      </td>
+                      <td className="hidden sm:table-cell text-[var(--text-3)] break-words">{l.description || '—'}</td>
                       <td className="td-right text-red-600">{Number(l.debit) > 0 ? fmt(l.debit) : '—'}</td>
                       <td className="td-right text-green-700">{Number(l.credit) > 0 ? fmt(l.credit) : '—'}</td>
                     </tr>
@@ -278,12 +283,14 @@ export default function VouchersTab({ onCount, openSignal }: VouchersTabProps = 
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={2} className="text-right font-bold text-sm pr-3">TOTAL</td>
+                    <td className="text-right font-bold text-sm pr-3">TOTAL</td>
+                    <td className="hidden sm:table-cell" />
                     <td className="td-right font-bold text-red-600">{fmt(sumSide(detail.lines, 'debit'))}</td>
                     <td className="td-right font-bold text-green-700">{fmt(sumSide(detail.lines, 'credit'))}</td>
                   </tr>
                 </tfoot>
               </table>
+              </div>
             </div>
           </div>
         )}
