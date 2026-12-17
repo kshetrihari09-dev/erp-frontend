@@ -13,6 +13,9 @@ import ExportProductsModal from './ExportProductsModal'
 import ImportProductsModal from './ImportProductsModal'
 import { useDebounce } from '@/hooks/useDebounce'
 import { fmt } from '@/utils'
+import { useQueryClient } from '@tanstack/react-query'
+import { productsAPI } from '@/services/api'
+import useUIStore from '@/store/uiStore'
 import { PRODUCT_UNITS } from '@/constants'
 import { productSchema, createProductSchema, PRODUCT_VAT_OPTIONS, type ProductFormInput } from '@/services/productCreation'
 import type { Product, OpeningInventoryBatch } from '@/types'
@@ -520,6 +523,13 @@ export default function ProductsPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all')
   const [filterOpen, setFilterOpen] = useState(false)
   const del = useDeleteProduct()
+  const qc = useQueryClient()
+  const { success, error } = useUIStore()
+  const [selected, setSelected]       = useState<Set<string>>(new Set())
+  const [confirmBulk, setConfirmBulk] = useState(false)
+  const [bulkBusy, setBulkBusy]       = useState(false)
+  // Never keep rows selected once they can be off screen: bulk delete must only hit what the user sees.
+  useEffect(() => setSelected(new Set()), [page, search, statusFilter])
   const { can } = usePermission()   // controls are hidden by permission; the API enforces the same permissions independently
 
   const { data, isLoading } = useProducts({ page, limit: 20, search: search || undefined })
@@ -530,6 +540,35 @@ export default function ProductsPage() {
   const mobileRows = statusFilter === 'all'
     ? rows
     : rows.filter(p => statusFilter === 'active' ? p.is_active : !p.is_active)
+
+  const allSelected = rows.length > 0 && rows.every(p => selected.has(p.id))
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(rows.map(p => p.id)))
+  const toggleRow = (id: string) => setSelected(prev => {
+    const next = new Set(prev)
+    next.has(id) ? next.delete(id) : next.add(id)
+    return next
+  })
+  const selectBox = (p: Product) => (
+    <input type="checkbox" className="w-3.5 h-3.5 cursor-pointer shrink-0" aria-label={`Select ${p.name}`}
+      checked={selected.has(p.id)} onChange={() => toggleRow(p.id)} />
+  )
+
+  // One request per product, so the server's "has sales / stock history" protection applies to each.
+  const deleteSelected = async () => {
+    const targets = rows.filter(p => selected.has(p.id))
+    setBulkBusy(true)
+    const failed: { id: string; text: string }[] = []
+    for (const p of targets) {
+      try { await productsAPI.delete(p.id) }
+      catch (e: any) { failed.push({ id: p.id, text: `${p.name}: ${e?.response?.data?.message || e?.message || 'failed'}` }) }
+    }
+    setBulkBusy(false)
+    setSelected(new Set(failed.map(f => f.id)))
+    qc.invalidateQueries()
+    const done = targets.length - failed.length
+    if (done) success(`${done} product${done === 1 ? '' : 's'} deleted`)
+    if (failed.length) error(`${failed.length} could not be deleted`, failed.map(f => f.text).join('; '))
+  }
 
   return (
     <div className="prod-page">
@@ -613,20 +652,35 @@ export default function ProductsPage() {
       </div>
 
       <div className="table-card">
+        {selected.size > 0 && (
+          <div className="flex items-center gap-2 px-4 py-2 border-b border-[var(--border)] bg-[var(--surface-3)]">
+            <span className="text-sm font-semibold text-brand">{selected.size} selected</span>
+            {can('products.delete') && (
+              <Button variant="ghost" size="sm" className="text-red-600" icon={<Trash2 size={12}/>}
+                loading={bulkBusy} onClick={() => setConfirmBulk(true)}>Delete</Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>Clear</Button>
+          </div>
+        )}
+
         {/* Desktop table */}
         <div className="overflow-x-auto prod-desktop-table">
           <table className="erp-table">
             <thead>
-              <tr><th>Code</th><th>Product</th><th>Generic</th><th>Unit</th>
+              <tr><th style={{ width: 40 }}>
+                  <input type="checkbox" className="w-3.5 h-3.5 cursor-pointer" aria-label="Select all products"
+                    checked={allSelected} onChange={toggleAll} />
+                </th><th>Code</th><th>Product</th><th>Generic</th><th>Unit</th>
                 <th className="td-right">MRP</th><th className="td-right">Sale Rate</th>
                 <th className="td-right">Stock</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {isLoading
-                ? <SkeletonRows cols={9} />
+                ? <SkeletonRows cols={10} />
                 : rows.length
                   ? rows.map(p => (
                       <tr key={p.id}>
+                        <td>{selectBox(p)}</td>
                         <td className="td-mono text-brand">
                           {p.item_code}
                           {p.barcode && <div className="text-[10px] text-[var(--text-4)] font-normal mt-0.5">{p.barcode}</div>}
@@ -661,7 +715,7 @@ export default function ProductsPage() {
                         </td>
                       </tr>
                     ))
-                  : <tr><td colSpan={9}><Empty message="No products found" icon={<Package size={32}/>}/></td></tr>
+                  : <tr><td colSpan={10}><Empty message="No products found" icon={<Package size={32}/>}/></td></tr>
               }
             </tbody>
           </table>
@@ -691,6 +745,7 @@ export default function ProductsPage() {
               <div key={p.id} className="prod-mobile-card">
                 {/* Header: name + manufacturer (left), code badge (right) */}
                 <div className="prod-mc-top">
+                  {selectBox(p)}
                   <div className="prod-mc-name-wrap">
                     <p className="prod-mc-name">{p.name}</p>
                     {p.company_name && <p className="prod-mc-company">{p.company_name}</p>}
@@ -770,6 +825,13 @@ export default function ProductsPage() {
         open={!!delId} onClose={() => setDelId(null)}
         onConfirm={() => del.mutate(delId!)}
         title="Delete Product" message="This will permanently delete the product. Continue?"
+        danger
+      />
+
+      <ConfirmDialog
+        open={confirmBulk} onClose={() => setConfirmBulk(false)}
+        onConfirm={deleteSelected}
+        title="Delete Products" message={`This will permanently delete ${selected.size} selected product(s). Continue?`}
         danger
       />
 
