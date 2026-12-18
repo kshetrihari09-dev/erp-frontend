@@ -127,9 +127,9 @@ export function useAddOpeningInventory() {
   const qc = useQueryClient()
   const { success, error } = useUIStore()
   return useMutation({
-    mutationFn: ({ productId, qty, batch_no, expiry, purchase_rate }: {
-      productId: string; qty: number; batch_no?: string; expiry?: string; purchase_rate?: number
-    }) => productsAPI.adjust(productId, { qty, reason: 'Opening stock', batch_no, expiry, purchase_rate }),
+    mutationFn: ({ productId, qty, batch_no, expiry, purchase_rate, date }: {
+      productId: string; qty: number; batch_no?: string; expiry?: string; purchase_rate?: number; date?: string
+    }) => productsAPI.adjust(productId, { qty, reason: 'Opening stock', batch_no, expiry, purchase_rate, date }),
     onSuccess: (_res, vars) => {
       qc.invalidateQueries({ queryKey: [QK.PRODUCTS] })
       qc.invalidateQueries({ queryKey: [QK.PRODUCT, vars.productId, 'opening-batches'] })

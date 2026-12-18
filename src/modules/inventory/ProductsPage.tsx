@@ -12,7 +12,7 @@ import ManufacturerSelect from '@/components/forms/ManufacturerSelect'
 import ExportProductsModal from './ExportProductsModal'
 import ImportProductsModal from './ImportProductsModal'
 import { useDebounce } from '@/hooks/useDebounce'
-import { fmt } from '@/utils'
+import { fmt, fmtDate } from '@/utils'
 import { useQueryClient } from '@tanstack/react-query'
 import { productsAPI } from '@/services/api'
 import useUIStore from '@/store/uiStore'
@@ -61,7 +61,7 @@ function OpeningInventorySection({ productId }: { productId: string }) {
   const { data: batches, isLoading } = useProductOpeningBatches(productId)
   const addOpening = useAddOpeningInventory()
   const [showAddRow, setShowAddRow] = useState(false)
-  const [row, setRow] = useState({ qty: '', batch_no: '', expiry: '', purchase_rate: '' })
+  const [row, setRow] = useState({ qty: '', batch_no: '', expiry: '', purchase_rate: '', date: '' })
   const [rowError, setRowError] = useState<string | null>(null)
 
   const saveRow = async () => {
@@ -77,8 +77,9 @@ function OpeningInventorySection({ productId }: { productId: string }) {
       batch_no:      row.batch_no.trim()  || undefined,
       expiry:        row.expiry.trim()    || undefined,
       purchase_rate: row.purchase_rate !== '' ? Number(row.purchase_rate) : undefined,
+      date:          row.date || undefined,
     })
-    setRow({ qty: '', batch_no: '', expiry: '', purchase_rate: '' })
+    setRow({ qty: '', batch_no: '', expiry: '', purchase_rate: '', date: '' })
     setShowAddRow(false)
   }
 
@@ -112,6 +113,7 @@ function OpeningInventorySection({ productId }: { productId: string }) {
                 Qty {b.qty_received}
                 {Number(b.qty_remaining) !== Number(b.qty_received) && ` (${b.qty_remaining} left)`}
               </span>
+              <span className="text-[var(--text-3)]">Date {fmtDate(b.receipt_date)}</span>
               <span className="text-[var(--text-3)]">Exp {b.expiry || '—'}</span>
               <span className="text-[var(--text-3)]">Rate {fmt(b.unit_cost)}</span>
             </div>
@@ -125,6 +127,14 @@ function OpeningInventorySection({ productId }: { productId: string }) {
       {showAddRow && (
         <div className="rounded-lg border border-[var(--border)] p-3">
           <div className="form-grid col3">
+            <div>
+              <label className="text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wide block mb-1.5">Opening Date (AD)</label>
+              <input
+                type="date" className="erp-input"
+                value={row.date}
+                onChange={e => setRow(r => ({ ...r, date: e.target.value }))}
+              />
+            </div>
             <div>
               <label className="text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wide block mb-1.5">Opening Stock</label>
               <input
@@ -313,7 +323,7 @@ function ProductForm({ initial, onClose }: { initial?: Product | null; onClose: 
       // Same defaults Quick Add has always used, so a product created
       // without touching these fields is identical either way.
       unit: 'Strip', vat_percent: 13, cc_pct: 0, min_stock: 50, mrp: 0, sales_rate: '' as any, purchase_rate: 0,
-      barcode: '', opening_stock: '' as any, opening_batch: '', opening_expiry: '',
+      barcode: '', opening_stock: '' as any, opening_batch: '', opening_expiry: '', opening_date: '',
     },
   })
 
@@ -355,7 +365,7 @@ function ProductForm({ initial, onClose }: { initial?: Product | null; onClose: 
     if (retailProfileError(retail)) return
     if (initial) {
       // Editing never touches opening stock — that's a "new product" concept.
-      const { opening_stock, opening_batch, opening_expiry, ...editable } = data as any
+      const { opening_stock, opening_batch, opening_expiry, opening_date, ...editable } = data as any
       await update.mutateAsync({ id: initial.id, data: { ...editable, ...planningToPayload(planning), ...retailProfileToPayload(retail) } })
     } else {
       const newProduct = await create.mutateAsync(data)
@@ -476,6 +486,7 @@ function ProductForm({ initial, onClose }: { initial?: Product | null; onClose: 
             <Field label="Opening Stock" name="opening_stock" type="number" min="0" step="1" placeholder="0" register={register} errors={errors} />
             <Field label="Opening Batch" name="opening_batch" placeholder="B001" register={register} errors={errors} />
             <Field label="Opening Expiry (MM/YY)" name="opening_expiry" placeholder="06/27" register={register} errors={errors} />
+            <Field label="Opening Date (AD)" name="opening_date" type="date" register={register} errors={errors} />
           </div>
         </div>
       ) : (

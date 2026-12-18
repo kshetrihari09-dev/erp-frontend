@@ -82,6 +82,7 @@ export const productSchema = z.object({
   opening_stock:  numericField(0, { min: 0 }),
   opening_batch:  z.string().optional().default(''),
   opening_expiry: z.string().optional().default(''),
+  opening_date:   z.string().optional().default(''),
 })
 
 export type ProductFormInput = z.input<typeof productSchema>
@@ -192,6 +193,7 @@ export async function createProductWithOpeningStock(raw: ProductFormInput): Prom
         batch_no:      input.opening_batch  || undefined,
         expiry:        input.opening_expiry || undefined,
         purchase_rate: input.purchase_rate,
+        date:          input.opening_date   || undefined,
       } as any)
     } catch {
       // Non-fatal — product still created, stock can be adjusted later.

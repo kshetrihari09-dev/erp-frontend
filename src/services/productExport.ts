@@ -35,6 +35,7 @@ export interface ProductExportRow {
   'Opening Stock':         string
   'Opening Batch':         string
   'Opening Expiry':        string
+  'Opening Date':          string
   'Opening Purchase Rate': string
 }
 
@@ -124,6 +125,7 @@ export function buildExportRows(products: Product[], batchByProduct: Map<string,
       'Opening Stock':         '',
       'Opening Batch':         '',
       'Opening Expiry':        '',
+      'Opening Date':          '',
       'Opening Purchase Rate': '',
     }
   })
@@ -133,7 +135,7 @@ const COLUMN_WIDTHS = [
   { wch: 28 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 16 },
   { wch: 14 }, { wch: 16 }, { wch: 10 }, { wch: 13 }, { wch: 11 },
   { wch: 9 },  { wch: 13 }, { wch: 13 }, { wch: 14 }, { wch: 12 }, { wch: 10 },
-  { wch: 14 }, { wch: 14 }, { wch: 15 }, { wch: 22 },
+  { wch: 14 }, { wch: 14 }, { wch: 15 }, { wch: 14 }, { wch: 22 },
 ]
 
 /** Header-only spreadsheet that the importer accepts. */
@@ -141,7 +143,7 @@ export function downloadImportTemplate() {
   const ws = XLSX.utils.aoa_to_sheet([[
     'Product Name', 'Generic Name', 'Manufacturer', 'Category', 'Product Code', 'Barcode', 'Unit',
     'Purchase Rate', 'Sales Rate', 'Tax/VAT', 'Minimum Stock', 'Status',
-    'Opening Stock', 'Opening Batch', 'Opening Expiry', 'Opening Purchase Rate',
+    'Opening Stock', 'Opening Batch', 'Opening Expiry', 'Opening Date', 'Opening Purchase Rate',
   ]])
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, ws, 'Products')

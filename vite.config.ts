@@ -79,37 +79,8 @@ export default defineConfig(({ mode }) => {
           // normal SPA fallback.
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
-          runtimeCaching: [
-            {
-              // Read-only API calls (product/party/settings lookups) —
-              // NetworkFirst so online users always see live data, but
-              // falls back to the last successful response if the
-              // network genuinely fails mid-request. This is a thin
-              // extra safety net ON TOP OF the IndexedDB cache
-              // (catalogSync.ts) — the actual offline billing data path
-              // — not a replacement for it. Writes (POST/PUT/DELETE) are
-              // deliberately NOT cached here: those go through the
-              // explicit sync queue (src/offline/syncQueue.ts) instead,
-              // where retries are idempotent by client_txn_id — silently
-              // replaying a cached POST response would be exactly the
-              // duplicate-transaction bug requirement #6 exists to
-              // prevent.
-              // /notifications is excluded: it is per-user, constantly-changing
-              // alert data. A 6s-timeout fallback to a cache entry (up to 24h
-              // old, keyed by URL not by user) could replay an already-handled
-              // reminder alarm or show another user's alerts after a user switch.
-              urlPattern: ({ url, request }) =>
-                request.method === 'GET' && url.pathname.startsWith('/api/') &&
-                !/\/notifications(\/|$)/.test(url.pathname),
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'zerthix-api-get-cache',
-                networkTimeoutSeconds: 6,
-                expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 },
-                cacheableResponse: { statuses: [0, 200] },
-              },
-            },
-          ],
+          // No runtime caching of /api. A cache keyed by URL is shared by every tab and account in the browser, so it
+          // could answer one account's request with another's data. Offline billing uses the per-company IndexedDB.
         },
         devOptions: {
           // Lets the offline behavior actually be tested in `npm run dev`

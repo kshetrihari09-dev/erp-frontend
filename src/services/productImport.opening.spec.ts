@@ -65,6 +65,24 @@ describe('opening inventory import', () => {
     expect(r.openingFailed.map(f => f.message)).toEqual(['Forbidden', 'Not attempted: the product was not saved'])
   })
 
+  it('sends the opening date and rejects bad or future ones', async () => {
+    const parse = async (date: string) => {
+      const text = `Product Name,Sales Rate,Opening Stock,Opening Date\nA,1,1,${date}`
+      return buildImportPlan((await parseImportFile({ name: 'a.csv', text: async () => text } as unknown as File)).rows, [])
+    }
+    await runImport((await parse('2026-4-1')).rows)
+    expect(api.adjust).toHaveBeenCalledWith('new', expect.objectContaining({ date: '2026-04-01' }))
+    for (const bad of ['6/1/2026', '2026-02-30', '2083-01-01']) expect((await parse(bad)).toSkip).toBe(1)
+  })
+
+  it('never guesses between two products, and warns before renaming', async () => {
+    const two = [...existing, { id: 'b', name: 'Other', barcode: '555', item_code: 'P2', purchase_rate: 1 }] as any
+    const text = 'Product Name,Barcode,Product Code,Sales Rate\nOld,0099,P2,1\nSomething else,,P2,1'
+    const p = buildImportPlan((await parseImportFile({ name: 'a.csv', text: async () => text } as unknown as File)).rows, two)
+    expect(p.rows.map(r => r.action)).toEqual(['error', 'update'])
+    expect(p.rows[1].warning).toContain('"Other"')
+  })
+
   it('reads xlsx date cells safely', async () => {
     const ws = XLSX.utils.aoa_to_sheet([['Product Name', 'Sales Rate', 'Opening Stock', 'Opening Expiry'], ['A', 1, 1, 46905], ['B', 1, 1, 46920]])
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws)

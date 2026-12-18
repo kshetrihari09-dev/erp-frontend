@@ -89,8 +89,8 @@ export default function ImportProductsModal({ open, onClose }: ImportProductsMod
           <p className="text-xs text-[var(--text-4)] mt-3 leading-relaxed">
             Matches rows to existing products by Barcode, then Product Code — everything else is
             created as a new product. Current Stock, Batch, and Expiry are not imported. To add
-            stock, fill in Opening Stock, Opening Batch, Opening Expiry (MM/YY, as text) and
-            Opening Purchase Rate.
+            stock, fill in Opening Stock, Opening Batch, Opening Expiry (MM/YY, as text), Opening
+            Date (YYYY-MM-DD in AD; blank means today) and Opening Purchase Rate.
           </p>
           <button type="button" className="text-xs font-semibold text-brand mt-2" onClick={downloadImportTemplate}>
             Download import template
@@ -143,6 +143,14 @@ export default function ImportProductsModal({ open, onClose }: ImportProductsMod
             </div>
           )}
 
+          {planRows.some(r => r.warning) && (
+            <div className="mb-3 max-h-32 overflow-y-auto">
+              {planRows.filter(r => r.warning).map(r => (
+                <p key={r.rowNumber} className="mt-1 text-xs text-amber-700">Row {r.rowNumber}: {r.warning}</p>
+              ))}
+            </div>
+          )}
+
           {openingRows.length > 0 && (
             <div className="mb-4">
               <div className="text-xs font-semibold mb-1">
@@ -162,7 +170,7 @@ export default function ImportProductsModal({ open, onClose }: ImportProductsMod
                 <table className="w-full text-xs whitespace-nowrap">
                   <thead>
                     <tr className="text-left">
-                      {['Row', 'Product', 'Qty', 'Batch', 'Expiry', 'Rate', 'Value'].map(h => <th key={h} className="px-2 py-1">{h}</th>)}
+                      {['Row', 'Product', 'Qty', 'Date', 'Batch', 'Expiry', 'Rate', 'Value'].map(h => <th key={h} className="px-2 py-1">{h}</th>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -173,6 +181,7 @@ export default function ImportProductsModal({ open, onClose }: ImportProductsMod
                           {r.name}{r.action === 'update' ? (addToExisting ? ' (existing)' : ' (existing — no stock added)') : ''}
                         </td>
                         <td className="px-2 py-1">{r.opening_stock}</td>
+                        <td className="px-2 py-1">{r.opening_date || 'Today'}</td>
                         <td className="px-2 py-1">{r.opening_batch || 'ADJ'}</td>
                         <td className="px-2 py-1">{r.opening_expiry || '—'}</td>
                         <td className="px-2 py-1">{fmt(r.effectiveRate)}</td>
@@ -182,9 +191,6 @@ export default function ImportProductsModal({ open, onClose }: ImportProductsMod
                   </tbody>
                 </table>
               </div>
-              {openingRows.filter(r => r.warning).map(r => (
-                <p key={r.rowNumber} className="mt-1 text-xs text-amber-700">Row {r.rowNumber}: {r.warning}</p>
-              ))}
             </div>
           )}
 

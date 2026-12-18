@@ -16,6 +16,7 @@
 import { create } from 'zustand'
 import type { User, Company, UserRole } from '@/types'
 import { clearStepUpToken } from '@/services/stepUpToken'
+import { queryClient } from '@/app/queryClient'
 
 /** Keys older versions persisted. Removed at startup; never read. */
 export const LEGACY_AUTH_STORAGE_KEYS = ['erp_auth_state', 'erp_raw_token', 'erp_refresh_token'] as const
@@ -33,6 +34,12 @@ purgeLegacyAuthStorage()
 export const API_RESPONSE_CACHE = 'zerthix-api-get-cache'
 export function clearApiResponseCache() {
   try { if (typeof caches !== 'undefined') void caches.delete(API_RESPONSE_CACHE).catch(() => {}) } catch { /* no Cache API */ }
+}
+
+/** Drops everything loaded for the previous identity. Query keys carry no user or company, so it must not survive. */
+function clearSessionData() {
+  queryClient.clear()
+  clearApiResponseCache()
 }
 
 interface SessionPayload { token: string; refreshToken?: string | null; user: User; company: Company }
@@ -69,12 +76,12 @@ const useAuthStore = create<AuthState>()((set, get) => ({
   sessionEpoch: 0,
 
   setAuth: ({ token, refreshToken, user, company }) => {
-    clearApiResponseCache()                  // a new sign-in never sees the previous session's cached responses
+    clearSessionData()                       // a new sign-in never sees the previous session's data
     set({ token, refreshToken: refreshToken ?? null, user, company, isAuthenticated: true, offlineSession: false })
   },
 
   startOfflineSession: ({ user, company }) => {
-    clearApiResponseCache()
+    clearSessionData()
     set({ token: null, refreshToken: null, user, company, isAuthenticated: true, offlineSession: true })
   },
 
@@ -92,8 +99,8 @@ const useAuthStore = create<AuthState>()((set, get) => ({
   logout: () => {
     clearStepUpToken()                       // a step-up token must never outlive the session it was issued for
     purgeLegacyAuthStorage()
-    clearApiResponseCache()
     set({ ...EMPTY })
+    clearSessionData()
   },
 
   // The signed-in user's effective permissions come from the SERVER (login / verify-role / /auth/me): role defaults + per-user

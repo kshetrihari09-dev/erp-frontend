@@ -32,6 +32,7 @@ export interface ImportRow {
   opening_stock:  number
   opening_batch:  string
   opening_expiry: string
+  opening_date:   string
   opening_rate:   number | null
   errors:         string[]
 }
@@ -95,6 +96,8 @@ const HEADER_MAP: Record<string, string> = {
   'opening expiry':         'opening_expiry',
   'opening expiry date':    'opening_expiry',
   'opening purchase rate':  'opening_rate',
+  'opening date':           'opening_date',
+  'opening stock date':     'opening_date',
   'opening rate':           'opening_rate',
 }
 
@@ -127,6 +130,28 @@ function parseExpiry(v: unknown): { value: string; error?: string } {
   if (!s) return { value: '' }
   const m = /^(0?[1-9]|1[0-2])\/(\d{2}|\d{4})$/.exec(s)
   return m ? { value: `${m[1].padStart(2, '0')}/${m[2]}` } : { value: s, error: 'Opening Expiry must be MM/YY or MM/YYYY' }
+}
+
+/** Returns YYYY-MM-DD (AD), '' when blank, or an error. Ambiguous forms like 6/1/2026 are refused. */
+function parseOpeningDate(v: unknown): { value: string; error?: string } {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  let s = cell(v)
+  if (typeof v === 'number') { // an Excel date cell
+    const d = XLSX.SSF.parse_date_code(v)
+    if (d) s = `${d.y}-${pad(d.m)}-${pad(d.d)}`
+  }
+  if (!s) return { value: '' }
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s)
+  const iso = m ? `${m[1]}-${pad(+m[2])}-${pad(+m[3])}` : ''
+  const t = Date.parse(iso)
+  if (!iso || Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== iso) {
+    return { value: s, error: 'Opening Date must be YYYY-MM-DD (AD)' }
+  }
+  const now = new Date()
+  if (iso > `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`) {
+    return { value: iso, error: 'Opening Date cannot be in the future (use the AD date, not BS)' }
+  }
+  return { value: iso }
 }
 
 /** Blank → null; anything else must be a non-negative number that fits the database. */
@@ -183,12 +208,14 @@ export async function parseImportFile(file: File): Promise<{ rows: ImportRow[]; 
     const opening_rate  = parseAmount(mapped.opening_rate, 'Opening Purchase Rate', 99_999_999.99, errors)
     const expiry        = parseExpiry(mapped.opening_expiry)
     if (expiry.error) errors.push(expiry.error)
+    const openingDate = parseOpeningDate(mapped.opening_date)
+    if (openingDate.error) errors.push(openingDate.error)
     const opening_batch = cell(mapped.opening_batch)
     if (opening_batch.length > 100) errors.push('Opening Batch must be 100 characters or fewer')
     if (opening_stock > 0 && purchase_rate < 0) errors.push('Purchase Rate must be 0 or greater')
 
     return {
-      opening_stock, opening_batch, opening_expiry: expiry.value, opening_rate,
+      opening_stock, opening_batch, opening_expiry: expiry.value, opening_date: openingDate.value, opening_rate,
       rowNumber:     ((r as any).__rowNum__ ?? i + 1) + 1, // real sheet row, even after blank lines
       name,
       generic_name:  cell(mapped.generic_name),
@@ -232,16 +259,27 @@ export function buildImportPlan(rows: ImportRow[], existingProducts: Product[]):
     const skip = (errors: string[]): ImportPlanRow => { toSkip++; return { ...row, errors, effectiveRate, action: 'error' } }
     if (row.errors.length) return skip(row.errors)
 
+    // Barcode and Product Code naming two different products: refuse to guess which one is meant.
+    const codeMatch = row.item_code ? byItemCode.get(row.item_code.toLowerCase()) : undefined
+    if (match && codeMatch && codeMatch.id !== match.id) {
+      return skip([`Barcode belongs to "${match.name}" but Product Code belongs to "${codeMatch.name}"`])
+    }
+
     // The same opening line twice in one file would double the stock.
     if (row.opening_stock > 0) {
       const key = JSON.stringify([match ? match.id : row.barcode || row.item_code || row.name,
-        row.opening_batch, row.opening_expiry, row.opening_stock, effectiveRate]).toLowerCase()
+        row.opening_batch, row.opening_expiry, row.opening_date, row.opening_stock, effectiveRate]).toLowerCase()
       const first = seenOpening.get(key)
       if (first) return skip([`Duplicate of the opening stock on row ${first}`])
       seenOpening.set(key, row.rowNumber)
     }
 
-    if (match) { toUpdate++; return { ...row, effectiveRate, action: 'update', matchedProductId: match.id } }
+    if (match) {
+      toUpdate++
+      const renamed = match.name.trim().toLowerCase() !== row.name.toLowerCase()
+      return { ...row, effectiveRate, action: 'update', matchedProductId: match.id,
+        warning: renamed ? `This will update "${match.name}" and rename it to "${row.name}". Check it is the same product.` : undefined }
+    }
 
     // Extra batch of a product this file is already creating: same barcode AND name.
     const barcode = row.barcode.toLowerCase()
@@ -328,6 +366,7 @@ export async function runImport(
             batch_no:      row.opening_batch  || undefined,
             expiry:        row.opening_expiry || undefined,
             purchase_rate: row.effectiveRate,
+            date:          row.opening_date || undefined,
           })
           result.openingAdded++
         } catch (e: any) {

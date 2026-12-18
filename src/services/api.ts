@@ -158,7 +158,7 @@ export const productsAPI = {
   stock:      (id: string)      => http.get(`/products/${id}/stock`),
   adjust:     (id: string, data: {
     qty: number; reason: string
-    batch_no?: string; expiry?: string; purchase_rate?: number
+    batch_no?: string; expiry?: string; purchase_rate?: number; date?: string
   }) => http.post(`/products/${id}/adjust`, data),
   categories: ()                => http.get('/products/categories'),
 
