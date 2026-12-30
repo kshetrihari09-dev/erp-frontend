@@ -14,7 +14,7 @@
  *
  * SCOPE.  Baseline limiters (user / company / ip) throttle EVERY endpoint, so
  * they set the *global* cooldown that background pollers honour. Specialised
- * limiters (auth_*, reports, scanner, ocr_upload, heavy_ops) only throttle their
+ * limiters (auth_*, reports, scanner, heavy_ops) only throttle their
  * own route family, so they set a *scoped* cooldown: a rate-limited report must
  * not freeze the notification poller, and a locked-out OTP form must not freeze
  * the dashboard.
@@ -28,7 +28,7 @@ export const DEFAULT_RETRY_AFTER_MS = 60_000
 export const MAX_RETRY_AFTER_MS = 20 * 60_000
 
 export type RateLimitKind = 'limiter' | 'proxy' | 'unknown' | 'application' | 'client'
-export type RateLimitScope = 'global' | 'auth' | 'reports' | 'scanner' | 'ocr' | 'heavy'
+export type RateLimitScope = 'global' | 'auth' | 'reports' | 'scanner' | 'heavy'
 
 const GLOBAL_LIMITERS = new Set(['user', 'company', 'ip'])
 
@@ -118,7 +118,6 @@ export function scopeForLimiter(limiter: string | null): RateLimitScope {
   if (limiter.startsWith('auth') || limiter === 'otp_send') return 'auth'
   if (limiter === 'reports') return 'reports'
   if (limiter === 'scanner') return 'scanner'
-  if (limiter === 'ocr_upload') return 'ocr'
   if (limiter === 'heavy_ops') return 'heavy'
   return 'global'
 }
@@ -128,7 +127,6 @@ export function scopeForUrl(url: string | undefined): RateLimitScope | null {
   const path = String(url ?? '').split('?')[0]
   if (/(^|\/)(reports|stock-register)(\/|$)/.test(path)) return 'reports'
   if (/(^|\/)scanner(\/|$)/.test(path)) return 'scanner'
-  if (/(^|\/)purchase-scans(\/|$)/.test(path)) return 'ocr'
   if (/(^|\/)settings\/backup(\/|$)/.test(path)) return 'heavy'
   if (/(^|\/)auth(\/|$)/.test(path)) return 'auth'
   return null

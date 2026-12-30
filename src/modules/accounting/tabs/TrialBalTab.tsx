@@ -439,7 +439,7 @@ export default function TrialBalTab() {
     <div id="tb-print-area">
 
       {/* ── Filter Card ────────────────────────────────────────────────────── */}
-      <motion.div id="tb-no-print" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}
+      <motion.div id="tb-no-print" className="acc-tb-filter-card" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}
         style={{ ...cardStyle, padding: '18px 20px', marginBottom: 16 }}
       >
         <div className="acc-tb-filter-row" style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>

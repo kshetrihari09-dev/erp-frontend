@@ -6096,6 +6096,11 @@ bsp-row--disabled { cursor: not-allowed; opacity: .55; }
 
 /* Filter selects / inputs not covered by inline <style> */
 .acc-filter-select   { width: 160px; }
+/* Trial Balance only: the filter card is its own stacking context (backdrop-filter / motion transform), so the Date Range
+   popup's z-index only counts INSIDE it and the later report cards paint over it. While the popup is open (it is only
+   rendered then), lift the whole card above its sibling cards, but stay under the sticky top bar (--z-sticky). */
+.acc-tb-filter-card:has(.dr-pop) { position: relative; z-index: 10; }
+
 .acc-tb-search-input { width: 210px; }
 .acc-tb-date-input   { width: 155px; }
 

@@ -1,13 +1,13 @@
 import { useQuery as useRQQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import type { UseQueryOptions, QueryKey, DefaultError, UseQueryResult } from '@tanstack/react-query'
 import { runWithSignal } from '@/services/requestSignal'
-import { purchaseScanPollInterval, REMINDER_COUNTS_POLL_MS } from './pollIntervals'
+import { REMINDER_COUNTS_POLL_MS } from './pollIntervals'
 import { QK, DEFAULT_PAGE_SIZE } from '@/constants'
 import {
   productsAPI, salesAPI, purchasesAPI, partiesAPI, accountingAPI,
   reportsAPI, stockAPI, settingsAPI, returnsAPI, dateAPI, companiesAPI,
   purchaseSuggestionsAPI, topSellingItemsAPI, purchaseOrdersAPI, creditRiskAPI, approvalsAPI, notificationsAPI,
-  remindersAPI, purchaseScansAPI,
+  remindersAPI,
 } from '@/services/api'
 import * as manufacturersService from '@/services/manufacturers'
 import type { ManufacturerInput } from '@/services/manufacturers'
@@ -627,39 +627,6 @@ export function useMarkNotificationRead() {
   return useMutation({
     mutationFn: notificationsAPI.markRead,
     onSuccess: () => qc.invalidateQueries({ queryKey: [QK.NOTIFICATIONS] }),
-  })
-}
-
-// ─── Scan Purchase Bill / Invoice OCR ────────────────────────────────────────
-export function useUploadPurchaseScan() {
-  const { error } = useUIStore()
-  return useMutation({
-    mutationFn: (files: File[]) => purchaseScansAPI.upload(files).then(unwrap),
-    onError: (e: { message: string }) => error('Could not upload bill', e.message),
-  })
-}
-
-/**
- * Polls a scan while OCR is running. `enabled` lets the caller only
- * start polling once it actually has a scan id (right after upload).
- * Stops polling itself once status leaves 'uploaded'/'processing' —
- * react-query's refetchInterval function form re-evaluates on every
- * fetch, so this doesn't need a separate effect to cancel a timer.
- */
-export function usePurchaseScan(id: string | null) {
-  return useQuery({
-    queryKey: ['purchase-scan', id],
-    queryFn: () => purchaseScansAPI.get(id!).then(unwrap),
-    enabled: !!id,
-    // Adaptive + bounded, stops on completion / permanent error, honours Retry-After on 429
-    // (see hooks/pollIntervals.ts). The next poll is scheduled only after the current one settles.
-    refetchInterval: (query) => purchaseScanPollInterval(query.state as never),
-  })
-}
-
-export function useDiscardPurchaseScan() {
-  return useMutation({
-    mutationFn: (id: string) => purchaseScansAPI.discard(id).then(unwrap),
   })
 }
 

@@ -45,7 +45,7 @@ const REASONS = ['Damaged', 'Expired', 'Wrong item supplied', 'Quality complaint
 interface BatchOpt { id: string; batch_no: string | null; expiry_date: string | null; qty_remaining: number; unit_cost: number; expired: boolean }
 /** A Sales invoice row plus what only a return needs: which batch (or new batch) the goods go back into. */
 interface ReturnRow extends InvoiceRow {
-  unit?: string; taxRate: number
+  unit?: string; taxRate: number; taxEdited?: boolean   // taxEdited: user typed the VAT %, so the product's rate no longer overwrites it
   batchChoice: string; newBatchNo: string; newExpiry: string
   batches: BatchOpt[] | null
 }
@@ -67,7 +67,7 @@ const blankRow = () => asReturnRow(newRow())
 const priced = (r: ReturnRow): ReturnRow => ({ ...r, ...calcRowAmount({ qty: Number(r.qty) || 0, rate: Number(r.rate) || 0, bonus: Number(r.bonus) || 0, discount_pct: Number(r.discount_pct) || 0, cc_pct: Number(r.cc_pct) || 0 }) })
 /** What a newly chosen product brings to a row. Any batch belonged to the previous product, so it is cleared. */
 const withProduct = (r: ReturnRow, p: Product & { tax_rate?: number | string }): ReturnRow => priced({
-  ...r, product_id: String(p.id), product_name: p.name, unit: p.unit, taxRate: num(p.tax_rate ?? p.vat_percent),
+  ...r, product_id: String(p.id), product_name: p.name, unit: p.unit, taxRate: num(p.tax_rate ?? p.vat_percent), taxEdited: false,
   rate: num(p.sales_rate) || num(p.mrp) || '', cc_pct: productCcPct(p),
   batch_no: '', batch_id: undefined, expiry: '', batchChoice: '', newBatchNo: '', newExpiry: '', batches: null,
 })
@@ -138,7 +138,8 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
         if (preferred?.batchId && bs.some(b => b.id === preferred.batchId)) choice = preferred.batchId
         else if (preferred?.batchNo) choice = NEW_BATCH
         else if (!choice) choice = (bs.find(b => !b.expired) ?? bs[0])?.id ?? NEW_BATCH
-        return { ...r, batches: bs, batchChoice: choice, newBatchNo: preferred?.batchNo ?? r.newBatchNo, newExpiry: preferred?.expiry ?? r.newExpiry }
+        const productVat = res.data?.data?.product?.tax_rate   // the server prices with this unless the row says otherwise
+        return { ...r, taxRate: r.taxEdited || productVat == null ? r.taxRate : num(productVat), batches: bs, batchChoice: choice, newBatchNo: preferred?.batchNo ?? r.newBatchNo, newExpiry: preferred?.expiry ?? r.newExpiry }
       })
     } catch { apply(r => ({ ...r, batches: [], batchChoice: NEW_BATCH })) }
   }
@@ -215,7 +216,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
         })))
         loaded.forEach((r, idx) => {
           const it = d.items[idx]
-          r.taxRate = num(it.tax_rate)
+          r.taxRate = num(it.tax_rate); r.taxEdited = true     // a saved draft keeps the VAT % it was saved with
           if (!it.batch_id) { r.newBatchNo = it.batch_no || ''; r.newExpiry = d10(it.expiry_date || it.expiry) }
         })
         changeRows(() => loaded); txn.current = uuid()
@@ -228,7 +229,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
   // ── request body (only what the user entered; the server prices it) ──
   const lines = useMemo(() => rows.filter(r => r.product_id), [rows])        // the blank entry row is not a line
   const bodyLines = useMemo(() => lines.map(l => ({
-    product_id: l.product_id, qty: Number(l.qty), rate: Number(l.rate), discount_pct: Number(l.discount_pct) || 0,
+    product_id: l.product_id, qty: Number(l.qty), rate: Number(l.rate), discount_pct: Number(l.discount_pct) || 0, tax_rate: Number(l.taxRate) || 0,
     ...(Number(l.bonus) > 0 ? { bonus: Number(l.bonus), cc_pct: Number(l.cc_pct) || 0 } : {}),
     ...(l.batchChoice === NEW_BATCH ? { batch_no: l.newBatchNo.trim() || undefined, expiry_date: l.newExpiry || undefined } : l.batchChoice ? { batch_id: l.batchChoice } : {}),
   })), [lines])
@@ -237,6 +238,7 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
     if (!(Number(l.rate) > 0)) return 'Enter a rate'
     const d = Number(l.discount_pct) || 0, bonus = Number(l.bonus || 0), cc = Number(l.cc_pct || 0)
     if (d < 0 || d >= 100) return 'Discount must be 0–99.99%'
+    if (!(Number(l.taxRate || 0) >= 0 && Number(l.taxRate || 0) <= 100)) return 'VAT % must be 0–100'
     if (!(bonus >= 0)) return 'Bonus must be 0 or more'
     if (!(cc >= 0 && cc <= 100)) return 'C.C % must be 0–100'
     return ''
@@ -377,7 +379,14 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
     const problem = lineProblem(l)
     return (
       <>
-        <div className="text-[11px] text-[var(--text-4)]">{l.unit || ''}{l.taxRate > 0 ? ` · VAT ${l.taxRate}% (included in the rate)` : ''}</div>
+        <div className="text-[11px] text-[var(--text-4)]">{l.unit || ''}</div>
+        <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-3)]" onClick={e => e.stopPropagation()}>
+          <span>VAT %</span>
+          <input type="number" inputMode="decimal" min={0} max={100} step="0.01" aria-label={`VAT % of ${l.product_name}`} placeholder="0"
+            className="pos-cell-input" style={{ width: 64, textAlign: 'right' }} value={l.taxRate === 0 ? '' : l.taxRate}
+            onChange={e => patchRow(l._id, { taxRate: e.target.value === '' ? 0 : Number(e.target.value), taxEdited: true })} />
+          <span className="text-[var(--text-4)]">included in the rate</span>
+        </label>
         {sel?.expired && <div className="text-[11px] text-amber-600">This batch has expired ({sel.expiry_date}).</div>}
         {problem && problem !== 'Loading batches…' && <div className="text-[11px] text-red-600" role="alert">{problem}</div>}
       </>

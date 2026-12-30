@@ -6,8 +6,8 @@
  * What is deliberately NOT carried over from Sales: tender/change, credit
  * risk check, offline queue, previous-invoice-date rule, sale-rate defaults.
  * What is kept from the original Purchase page: supplier selection, purchase
- * rates, free-typed batch/expiry, Supplier Bill No, Scan Purchase Bill (OCR)
- * linking via source_scan_id, and the purchase-mode batch/qty components.
+ * rates, free-typed batch/expiry, Supplier Bill No, and the purchase-mode
+ * batch/qty components.
  *
  * Calculation order is identical to Sales and to the backend
  * (utils/purchaseCalc.js): row amount = qty × rate × (1 − disc%) + CC,
@@ -24,7 +24,7 @@ import { getOfflineSuppliers } from '@/offline/catalogSync'
 import useCompanyAuth from '@/store/authStore'
 import { useForm } from 'react-hook-form'
 import {
-  FilePlus, List, Printer, ChevronDown, Plus, Truck, ScanLine, AlertTriangle,
+  FilePlus, List, Printer, ChevronDown, Plus, Truck,
   CheckCircle2, HelpCircle, XCircle, FileText, ShoppingCart, CalendarDays,
   CreditCard, User, MapPin, Hash, Home, Phone as PhoneIcon, RotateCcw, Save,
   ArrowLeft, Trash2,
@@ -32,9 +32,7 @@ import {
 import UnifiedProductInput, { type UnifiedProductInputHandle } from '@/components/forms/UnifiedProductInput'
 import ProductNotFoundDialog from '@/components/scanner/ProductNotFoundDialog'
 import { playSuccessBeep, playErrorBeep } from '@/utils/beep'
-import ScanPurchaseBillModal from './ScanPurchaseBillModal'
-import { purchasesAPI, partiesAPI, productsAPI, purchaseScansAPI } from '@/services/api'
-import http from '@/services/http'
+import { purchasesAPI, partiesAPI, productsAPI } from '@/services/api'
 import useUIStore from '@/store/uiStore'
 import {
   Button, Tabs, Modal, Badge, Pagination,
@@ -126,14 +124,6 @@ export default function PurchasePage() {
   const [detail,     setDetail]     = useState<Purchase | null>(null)
   const [confirmCreate, setConfirmCreate] = useState(false)
   const [showNewSupplier, setShowNewSupplier] = useState(false)
-
-  // ── Scan Purchase Bill (OCR review state) ────────────────────────────
-  // sourceScanId is threaded onto purchasesAPI.create() as source_scan_id —
-  // the ONLY effect a scan has on saving a purchase. scanReview is purely
-  // for the banner below and never reaches the API payload.
-  const [showScanModal, setShowScanModal] = useState(false)
-  const [sourceScanId, setSourceScanId] = useState<string | null>(null)
-  const [scanReview, setScanReview] = useState<any | null>(null)
 
   // Mobile: which rows have Batch/Expiry expanded (batch is free-typed on a
   // purchase, so unlike Sales it needs a visible field — see the row below).
@@ -259,55 +249,6 @@ export default function PurchasePage() {
     },
   })
 
-  /**
-   * Populates the SAME form/rows state manual entry uses. rate/qty/bonus/
-   * cc_pct are copied in as scanned; calcRowAmount computes amount/
-   * cc_amount exactly as it would for a row typed by hand, and the backend
-   * recomputes again from scratch on save. The scanner never writes a
-   * pre-computed amount into a row.
-   */
-  function handleScanExtracted(scanId: string, extracted: any) {
-    const supplierId = extracted?.supplier_match?.party_id
-    if (supplierId) setValue('supplier_id', supplierId)
-    const invDate = extracted?.header?.invoice_date?.value
-    if (invDate && /^\d{4}-\d{2}-\d{2}$/.test(invDate)) setValue('date', invDate)
-    const invoiceNo = extracted?.header?.invoice_no?.value
-    if (invoiceNo) setValue('supplier_bill_no', invoiceNo)
-
-    const items = extracted?.items || []
-    if (items.length) {
-      const newRows: InvoiceRow[] = items.map((it: any) => {
-        const productId = it.match?.product_id || ''
-        const { amount, cc_amount } = calcRowAmount({
-          qty: Number(it.qty) || 0, rate: Number(it.rate) || 0,
-          bonus: Number(it.free_qty) || 0, discount_pct: 0, cc_pct: Number(it.cc_pct) || 0,
-        })
-        return {
-          ...newRow(),
-          product_id: productId,
-          // Kept even when unmatched — the scanned name is what the user
-          // needs to see to pick the right product manually.
-          product_name: it.product_name || '',
-          batch_no: it.batch_no || '',
-          expiry: it.expiry || '',
-          qty: Number(it.qty) || 1,
-          bonus: Number(it.free_qty) || 0,
-          rate: it.rate ?? '',
-          cc_pct: Number(it.cc_pct) || 0,
-          amount,
-          cc_amount,
-        }
-      })
-      setRows(newRows)
-    }
-
-    // A fresh scan starts from a clean discount state — values entered for
-    // the previous rows no longer refer to anything.
-    resetDiscounts()
-    setSourceScanId(scanId)
-    setScanReview(extracted)
-  }
-
   function resetDiscounts() {
     setDiscountModalOpen(false)
     setDiscountScope('invoice'); setInvoiceDiscount(emptyDiscount())
@@ -396,9 +337,6 @@ export default function PurchasePage() {
       payment_mode:     data.payment_mode,
       supplier_bill_no: data.supplier_bill_no || undefined,
       notes:            data.notes || undefined,
-      // Links the purchase back to its Scan Purchase Bill session; the
-      // only thing that differs between manual and scanned purchases.
-      source_scan_id:   sourceScanId || undefined,
       items: validRows.map(r => ({
         product_id:   r.product_id,
         product_name: r.product_name,
@@ -455,7 +393,6 @@ export default function PurchasePage() {
 
   function resetAfterSave() {
     reset(); setRows([newRow()])
-    setSourceScanId(null); setScanReview(null)
     resetDiscounts()
     setMobileStep(1)
     requestAnimationFrame(() => unifiedInputRef.current?.focus())
@@ -468,7 +405,6 @@ export default function PurchasePage() {
     setFlash(null)
     reset({ supplier_id: '', date: new Date().toISOString().split('T')[0], payment_mode: 'credit', supplier_bill_no: '', notes: '' })
     setRows([newRow()])
-    setSourceScanId(null); setScanReview(null)
     setSupplierOpen(true)
     resetDiscounts()
     setMobileStep(1)
@@ -610,19 +546,6 @@ export default function PurchasePage() {
                   </div>
                 </div>
 
-                {/* Scanner is only an input method — hidden once a scan is attached
-                    (Ctrl+N / Clear brings it back). stopPropagation so tapping it
-                    doesn't toggle the accordion. */}
-                {!sourceScanId && (
-                  <button
-                    type="button"
-                    onClick={e => { e.stopPropagation(); setShowScanModal(true) }}
-                    className="ml-auto flex items-center gap-1.5 text-xs font-bold text-brand px-2.5 py-1.5 rounded-lg border border-brand/30 hover:bg-brand/5"
-                  >
-                    <ScanLine size={14} /> Scan Purchase Bill
-                  </button>
-                )}
-
                 <ChevronDown
                   size={16}
                   className="pos-accordion-chevron pos-mobile-only-chevron"
@@ -747,63 +670,6 @@ export default function PurchasePage() {
               </div>
             </div>
           </div>
-
-          {/* Scan review banner — read-only summary; every value is still the same editable row below. */}
-          {scanReview && (
-            <div className={`pos-card border-2 ${scanReview.needs_review || scanReview.duplicate_warning ? 'border-amber-300' : 'border-green-200'}`}>
-              <div className="flex items-center gap-2 mb-2">
-                <ScanLine size={15} className="text-brand" />
-                <span className="text-xs font-extrabold uppercase tracking-wide">Scanned Bill — Review Before Confirming</span>
-              </div>
-
-              {scanReview.duplicate_warning && (
-                <div className="flex items-start gap-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-2">
-                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-                  <span>
-                    ⚠️ Possible Duplicate Purchase — this supplier already has bill{' '}
-                    <strong>{scanReview.duplicate_warning.bill_no}</strong> dated {scanReview.duplicate_warning.date_ad} for the same invoice number.
-                  </span>
-                </div>
-              )}
-
-              {scanReview.flags?.grand_total_mismatch && (
-                <div className="flex items-start gap-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-2">
-                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-                  <span>
-                    ⚠️ CC / total mismatch — review required. Scanned Grand Total:{' '}
-                    <strong>{fmt(scanReview.header?.grand_total?.value)}</strong> · Calculated Grand Total:{' '}
-                    <strong>{fmt(scanReview.calculated?.grand_total)}</strong>
-                  </span>
-                </div>
-              )}
-
-              {!scanReview.needs_review && !scanReview.duplicate_warning && (
-                <div className="flex items-center gap-2 text-xs font-semibold text-green-700">
-                  <CheckCircle2 size={14} /> Scanned totals match this app's calculations.
-                </div>
-              )}
-
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {(scanReview.items || []).map((it: any, i: number) => {
-                  const status = it.match?.status
-                  const Icon = status === 'matched' ? CheckCircle2 : status === 'possible_match' ? HelpCircle : XCircle
-                  const cls = status === 'matched' ? 'text-green-700 bg-green-50 border-green-200'
-                    : status === 'possible_match' ? 'text-amber-700 bg-amber-50 border-amber-200'
-                    : 'text-red-700 bg-red-50 border-red-200'
-                  const label = status === 'matched' ? 'Matched' : status === 'possible_match' ? 'Possible Match' : 'Not Found'
-                  return (
-                    <span key={i} className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${cls}`}>
-                      <Icon size={10} /> Line {i + 1}: {label}
-                      {it.flags?.cc_amount_mismatch && ' · CC ⚠️'}
-                    </span>
-                  )
-                })}
-              </div>
-              <p className="text-[10px] text-[var(--text-4)] mt-2">
-                Every field below is editable — fix anything the scan got wrong before confirming.
-              </p>
-            </div>
-          )}
 
           {/* INVOICE ITEMS */}
           <div className="pos-card pos-step1-only">
@@ -1350,13 +1216,6 @@ export default function PurchasePage() {
           const colSpan = 6 + (showDisc ? 1 : 0) + (showCCCols ? 1 : 0)
           return (
           <div>
-            {/* Only present when this purchase came from Scan Purchase Bill — fetched as an
-                authenticated blob (bearer-token auth), see ViewOriginalScanLink below. */}
-            {detail.source === 'scanned' && detail.source_scan_id && (
-              <div className="mb-3">
-                <ViewOriginalScanLink scanId={detail.source_scan_id} />
-              </div>
-            )}
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4">
               {[
                 ['Supplier',  detail.party_name || '—'],
@@ -1422,12 +1281,6 @@ export default function PurchasePage() {
         })()}
       </Modal>
 
-      <ScanPurchaseBillModal
-        open={showScanModal}
-        onClose={() => setShowScanModal(false)}
-        onExtracted={handleScanExtracted}
-      />
-
       <ProductNotFoundDialog code={notFoundCode} onClose={closeNotFoundDialog} />
       <ProductNotFoundDialog
         code={accountMismatchMsg}
@@ -1459,13 +1312,7 @@ export default function PurchasePage() {
         onClose={() => setConfirmCreate(false)}
         onConfirm={onSubmit}
         title="Create Purchase"
-        message={
-          scanReview?.duplicate_warning
-            ? `⚠️ Possible duplicate: this supplier + invoice number matches an existing purchase (${scanReview.duplicate_warning.bill_no}, dated ${scanReview.duplicate_warning.date_ad}). Create this purchase anyway?`
-            : scanReview?.needs_review
-              ? '⚠️ Some scanned values didn\u2019t match this app\u2019s calculations and were flagged for review above. Are you sure the figures are correct?'
-              : 'Are you sure you want to create this purchase? This will update your inventory and accounts.'
-        }
+        message="Are you sure you want to create this purchase? This will update your inventory and accounts."
       />
       <PrintPreviewModal
         data={printData}
@@ -1490,68 +1337,5 @@ export default function PurchasePage() {
         />
       )}
     </div>
-  )
-}
-
-/**
- * ViewOriginalScanLink — opens page 1 of a purchase's source scan
- * (spec #11's "open the original document later from Purchase History").
- *
- * Fetched as a blob via the app's own authenticated `http` client rather
- * than rendered as `<img src="...">` or `<a href="...">`: this app's
- * auth is a bearer token attached by an axios interceptor
- * (services/http.ts), which a plain browser-native src/href request
- * never carries — that request would hit the backend with no
- * Authorization header and 401. Fetching through `http` and handing the
- * browser an object URL is the only way this actually works with this
- * app's auth model.
- *
- * Multi-page bills: this opens page 1 only, with a note if there's
- * more — a full paged viewer is more UI than a "here's the original"
- * link needs, and every field on it is already editable in the form
- * that was built from it.
- */
-function ViewOriginalScanLink({ scanId }: { scanId: string }) {
-  const [loading, setLoading] = useState(false)
-  const [pageCount, setPageCount] = useState<number | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    purchaseScansAPI.get(scanId).then(r => {
-      if (!cancelled) setPageCount(r.data.data?.pages?.length ?? 1)
-    }).catch(() => {})
-    return () => { cancelled = true }
-  }, [scanId])
-
-  async function open() {
-    setLoading(true)
-    try {
-      const res = await http.get(purchaseScansAPI.pagePath(scanId, 1), { responseType: 'blob' })
-      const url = URL.createObjectURL(res.data)
-      window.open(url, '_blank')
-      // Revoke well after the new tab has had time to load it — an
-      // immediate revoke can race the new tab's own fetch of the blob:
-      // URL and leave it showing a broken image.
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
-    } catch {
-      // The scan's files may have been cleaned up independently of the
-      // purchase record itself — fail quietly rather than blocking the
-      // rest of the purchase detail view over a missing attachment.
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={open}
-      disabled={loading}
-      className="flex items-center gap-1.5 text-xs font-bold text-brand px-2.5 py-1.5 rounded-lg border border-brand/30 hover:bg-brand/5 disabled:opacity-50"
-    >
-      <ScanLine size={13} />
-      {loading ? 'Opening…' : 'View Original Scanned Bill'}
-      {pageCount && pageCount > 1 && <span className="text-[10px] font-medium text-[var(--text-4)]">(page 1 of {pageCount})</span>}
-    </button>
   )
 }

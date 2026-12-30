@@ -56,6 +56,8 @@ export interface InvoiceRow {
   cc_pct:       number
   amount:       number
   cc_amount:    number
+  /** Sale only: VAT % included in the rate. Starts as the product's own VAT, editable per row. Optional so other pages ignore it. */
+  taxRate?:     number
 }
 
 export const newRow = (): InvoiceRow => ({
@@ -151,6 +153,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
           updated.rate         = mode === 'purchase' ? p.purchase_rate : p.sales_rate
           // CC% belongs to the product just picked — never the previous one's.
           updated.cc_pct       = productCcPct(p)
+          if (mode !== 'purchase') updated.taxRate = Number((p as any).tax_rate ?? p.vat_percent) || 0
         }
       }
       const { amount, cc_amount } = calcRowAmount({
@@ -203,6 +206,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
         // re-pointed at another product doesn't keep the old product's CC%
         // (the user can still edit it afterwards; see the C.C % input below).
         cc_pct:       productCcPct(p),
+        ...(mode !== 'purchase' ? { taxRate: Number((p as any).tax_rate ?? p.vat_percent) || 0 } : {}),
         // A previously-picked batch belongs to the OLD product — carrying
         // it over would silently submit the wrong batch. The new
         // BatchSelect fetches this product's own batches fresh and the

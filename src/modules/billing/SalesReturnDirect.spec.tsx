@@ -53,7 +53,7 @@ const detail = (over: any = {}) => ({ id: 'r1', return_no: 'SR-1', net_credit: 3
 beforeEach(() => {
   h.online = true; Object.values(h.toasts).forEach(f => f.mockClear())
   h.api = {
-    productBatches: vi.fn((id: string) => Promise.resolve({ data: { data: { batches: BATCHES[id] ?? [] } } })),
+    productBatches: vi.fn((id: string) => Promise.resolve({ data: { data: { product: { tax_rate: ({ p1: P1, p2: P2 } as any)[id]?.tax_rate ?? 0 }, batches: BATCHES[id] ?? [] } } })),
     previewDirect: vi.fn((body: any) => {
       const lines = body.lines.map((l: any) => { const g = l.qty * l.rate, d = g * (l.discount_pct || 0) / 100; return { net: g - d, tax: 0 } })
       const goods = body.lines.reduce((s: number, l: any) => s + l.qty * l.rate, 0), net = lines.reduce((s: number, l: any) => s + l.net, 0)
@@ -83,6 +83,26 @@ const lastBody = (fn: string) => h.api[fn].mock.calls.at(-1)[0]
 const fillValid = async (reason = 'Damaged') => { await pickCustomer(); await addProduct(P1); fireEvent.click(screen.getByRole('button', { name: reason })); await waitFor(() => expect(postBtn().disabled).toBe(false)) }
 
 describe('direct return screen', () => {
+  test('each product row has a VAT % field that starts from the product, can be changed, and is what gets sent', async () => {
+    setup(); await addProduct(P2)
+    const vat = () => screen.getByLabelText('VAT % of Taxed Syrup') as HTMLInputElement
+    await waitFor(() => expect(vat().value).toBe('13'))
+    await waitFor(() => expect(lastBody('previewDirect').lines[0].tax_rate).toBe(13))
+    fireEvent.change(vat(), { target: { value: '5' } })
+    await waitFor(() => expect(lastBody('previewDirect').lines[0].tax_rate).toBe(5))
+    expect(vat().value).toBe('5')                                                    // not overwritten by the product's 13
+    fireEvent.change(vat(), { target: { value: '' } })
+    await waitFor(() => expect(lastBody('previewDirect').lines[0].tax_rate).toBe(0))  // blank means no VAT
+  })
+
+  test('a VAT % outside 0–100 is refused before anything is sent', async () => {
+    setup(); await addProduct(P2)
+    const calls = h.api.previewDirect.mock.calls.length
+    fireEvent.change(screen.getByLabelText('VAT % of Taxed Syrup'), { target: { value: '150' } })
+    await screen.findByText('VAT % must be 0–100')
+    expect(h.api.previewDirect.mock.calls.length).toBe(calls)
+  })
+
   test('says plainly it is a direct return with no invoice, and nothing can be posted yet', () => {
     setup()
     expect(screen.getByText(/Direct return — no original invoice\./)).toBeTruthy()
@@ -97,7 +117,7 @@ describe('direct return screen', () => {
     expect((screen.getByLabelText('Quantity of Paracetamol 500') as HTMLInputElement).value).toBe('1')
     await waitFor(() => expect(screen.getByTestId('direct-net-credit').textContent).toMatch(/100/))
     const body = lastBody('previewDirect')
-    expect(body.lines).toEqual([{ product_id: 'p1', qty: 1, rate: 100, discount_pct: 0, batch_id: 'b-ok' }])
+    expect(body.lines).toEqual([{ product_id: 'p1', qty: 1, rate: 100, discount_pct: 0, tax_rate: 0, batch_id: 'b-ok' }])
     expect(body).not.toHaveProperty('sale_id')                                       // a direct return never names an invoice
   })
 
@@ -272,7 +292,7 @@ describe('direct return screen', () => {
     await waitFor(() => expect(h.api.createDirect).toHaveBeenCalledTimes(1))
     const b = lastBody('createDirect')
     expect(b).toMatchObject({ save_as: 'post', party_id: 'c1', return_reason: 'Wrong item supplied', settlement: 'adjust' })
-    expect(b.lines).toEqual([{ product_id: 'p1', qty: 3, rate: 100, discount_pct: 0, batch_id: 'b-ok' }])
+    expect(b.lines).toEqual([{ product_id: 'p1', qty: 3, rate: 100, discount_pct: 0, tax_rate: 0, batch_id: 'b-ok' }])
     expect(b.client_txn_id).toMatch(/^[0-9a-f-]{36}$/); expect(b).not.toHaveProperty('sale_id')
     await waitFor(() => expect(onPosted).toHaveBeenCalledTimes(1))
     expect(h.toasts.success).toHaveBeenCalledWith('Return SR-1 posted', expect.any(String))
