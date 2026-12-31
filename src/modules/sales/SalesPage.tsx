@@ -1235,14 +1235,7 @@ export default function SalesPage() {
                 showProductHistory
                 historyPartyId={customerId || undefined}
                 autoScrollToSelected
-                renderRowNote={r => {
-                  const i = rows.findIndex(x => x._id === r._id)
-                  return r.product_id && i >= 0 ? (
-                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-3)]">
-                      <span>VAT %</span>{vatInput(i, 'pos-cell-input', { width: 64, textAlign: 'right' })}<span className="text-[var(--text-4)]">included in the rate</span>
-                    </label>
-                  ) : null
-                }}
+                showVat
               />
             </div>
 

@@ -71,6 +71,9 @@ describe('Sale VAT field', () => {
     act(() => { h.scan(P1) })
     await waitFor(() => expect(vatInputs().length).toBeGreaterThan(0))
     vatInputs().forEach(i => expect(i.value).toBe('13'))
+    const inline = vatInputs()[0]                                                        // the desktop table's own column, not a note
+    expect(inline.closest('td')).not.toBeNull()
+    expect(screen.getAllByRole('columnheader', { name: 'VAT %' }).length).toBe(1)
     await waitFor(() => expect(screen.getAllByText(fmt(13)).length).toBeGreaterThan(0))   // 113 × 13 / 113 = 13.00 VAT inside the rate
 
     fireEvent.change(vatInputs()[0], { target: { value: '5' } })
