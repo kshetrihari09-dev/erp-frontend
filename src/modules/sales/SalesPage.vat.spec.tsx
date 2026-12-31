@@ -74,6 +74,9 @@ describe('Sale VAT field', () => {
     const inline = vatInputs()[0]                                                        // the desktop table's own column, not a note
     expect(inline.closest('td')).not.toBeNull()
     expect(screen.getAllByRole('columnheader', { name: 'VAT %' }).length).toBe(1)
+    const heads = screen.getAllByRole('columnheader').map(h => h.textContent?.trim())
+    expect(heads.indexOf('VAT %')).toBe(heads.indexOf('Rate') + 1)                       // Rate | VAT % | C.C %
+    expect(heads.indexOf('C.C %')).toBe(heads.indexOf('VAT %') + 1)
     await waitFor(() => expect(screen.getAllByText(fmt(13)).length).toBeGreaterThan(0))   // 113 × 13 / 113 = 13.00 VAT inside the rate
 
     fireEvent.change(vatInputs()[0], { target: { value: '5' } })

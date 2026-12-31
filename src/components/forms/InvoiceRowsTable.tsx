@@ -86,7 +86,7 @@ interface Props {
   showBonus?:    boolean
   showCC?:       boolean
   showDiscount?: boolean
-  /** Sale only: an inline VAT % column (row.taxRate), between C.C Amount and Amount. */
+  /** Sale only: an inline VAT % column (row.taxRate), between Rate (and Disc%) and C.C %. */
   showVat?:      boolean
   showExpiry?:   boolean
   showBatch?:    boolean
@@ -378,9 +378,9 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
     { key: 'bonus',        label: 'Bonus',      w: 64,  show: showBonus },
     { key: 'rate',         label: 'Rate',       w: 84,  always: true },
     { key: 'discount_pct', label: 'Disc%',      w: 64,  show: showDiscount },
+    { key: 'tax_rate',     label: 'VAT %',      w: 64,  show: showVat },
     { key: 'cc_pct',       label: 'C.C %',      w: 64,  show: showCC },
     { key: 'cc_amount',    label: 'C.C Amount', w: 90,  show: showCC, right: true },
-    { key: 'tax_rate',     label: 'VAT %',      w: 64,  show: showVat },
     { key: 'amount',       label: 'Amount',     w: 96,  always: true, right: true },
     { key: 'del',          label: '',           w: 36,  always: true },
   ]
@@ -524,6 +524,23 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                   </td>
                 )}
 
+                {/* ── VAT % (inline; VAT is included in the rate, so it never changes Amount) ── */}
+                {showVat && (
+                  <td>
+                    <input
+                      type="number"
+                      className="pos-cell-input pos-cell-num"
+                      aria-label={`VAT % of ${row.product_name || 'new item'}`}
+                      value={row.taxRate ? row.taxRate : ''}
+                      placeholder="0"
+                      min={0}
+                      max={100}
+                      step="0.01"
+                      onChange={e => update(idx, 'taxRate', e.target.value === '' ? 0 : Math.min(100, Math.max(0, Number(e.target.value))))}
+                    />
+                  </td>
+                )}
+
                 {/* ── CC % ──────────────────────────────────────────── */}
                 {showCC && (
                   <td>
@@ -545,23 +562,6 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
                     {row.cc_amount > 0
                       ? fmt(row.cc_amount)
                       : <span className="text-[var(--text-4)]">—</span>}
-                  </td>
-                )}
-
-                {/* ── VAT % (inline; VAT is included in the rate, so it never changes Amount) ── */}
-                {showVat && (
-                  <td>
-                    <input
-                      type="number"
-                      className="pos-cell-input pos-cell-num"
-                      aria-label={`VAT % of ${row.product_name || 'new item'}`}
-                      value={row.taxRate ? row.taxRate : ''}
-                      placeholder="0"
-                      min={0}
-                      max={100}
-                      step="0.01"
-                      onChange={e => update(idx, 'taxRate', e.target.value === '' ? 0 : Math.min(100, Math.max(0, Number(e.target.value))))}
-                    />
                   </td>
                 )}
 
