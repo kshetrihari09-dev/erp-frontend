@@ -70,3 +70,10 @@ export function returnToPrintData(d: ReturnDetail): PrintData {
     roundOff: num(d.round_off), netTotal: num(d.net_credit), settlement: settlementText(d),
   }
 }
+
+/** Effective VAT % of a return line, from the figures the server priced it with (VAT is inclusive: tax = net × t / (100 + t)).
+ *  Read-only: a return's VAT follows the original bill, it is never typed here. '' when the line carries no VAT. */
+export function effectiveVatPct(tax: number | undefined | null, net: number | undefined | null): string {
+  const t = Number(tax) || 0, n = Number(net) || 0
+  return t > 0 && n - t > 0 ? String(Math.round(t / (n - t) * 10000) / 100) : ''
+}

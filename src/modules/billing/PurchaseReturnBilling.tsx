@@ -40,6 +40,7 @@ import {
   type Settlement, type PurchaseReturnDetail as ReturnDetail, type PurchaseReturnPreview as ReturnPreview, type PurchasePreviewLine as PreviewLine,
   PSETTLE_LABEL as SETTLE_LABEL, num, d10, errMsg, errCode, uuid, purchaseReturnToPrintData as returnToPrintData,
 } from './purchaseReturnShared'
+import { effectiveVatPct } from './salesReturnShared'
 
 const WALKIN = '__walkin__'
 
@@ -394,11 +395,12 @@ export default function PurchaseReturnBilling({ active, onPosted }: { active: bo
             <thead><tr>
               <th style={{ minWidth: 200 }}>Product / Particular</th><th style={{ width: 130 }}>Batch</th><th style={{ width: 88 }}>Expiry</th>
               <th style={{ width: 72 }}>Qty</th><th style={{ width: 84, textAlign: 'right' }}>Rate</th><th style={{ width: 64, textAlign: 'right' }}>Disc%</th>
+              <th style={{ width: 64, textAlign: 'right' }} title="VAT follows the supplier's original bill, so it is shown here and not editable.">VAT %</th>
               <th style={{ width: 100, textAlign: 'right' }}>Debit</th><th style={{ width: 36 }} />
             </tr></thead>
             <tbody>
               {rows.length === 0 && (
-                <tr><td colSpan={8} className="pos-cell-display" style={{ textAlign: 'center', padding: '22px 8px', color: 'var(--text-4)' }}>
+                <tr><td colSpan={9} className="pos-cell-display" style={{ textAlign: 'center', padding: '22px 8px', color: 'var(--text-4)' }}>
                   No items yet — scan a barcode or search a product above (F2). Pick the supplier first so the right original bill can be matched.</td></tr>
               )}
               {rows.map(row => {
@@ -419,6 +421,7 @@ export default function PurchaseReturnBilling({ active, onPosted }: { active: bo
                     </td>
                     <td className="pos-cell-display pos-cell-display--right">{ok ? fmt(pl!.rate) : <span className="text-[var(--text-4)]">—</span>}</td>
                     <td className="pos-cell-display pos-cell-display--right">{ok && pl!.discount_pct ? pl!.discount_pct : <span className="text-[var(--text-4)]">—</span>}</td>
+                    <td className="pos-cell-display pos-cell-display--right" title="VAT follows the supplier's original bill (not editable)">{(ok && effectiveVatPct(pl!.tax, pl!.net)) || <span className="text-[var(--text-4)]">—</span>}</td>
                     <td className="pos-cell-display pos-cell-display--right pos-cell-display--bold">{ok ? fmt(pl!.net) : <span className="text-[var(--text-4)]">{previewing ? '…' : '—'}</span>}</td>
                     <td><button type="button" className="pos-row-delete" onClick={() => removeRow(row._id)} tabIndex={-1} title="Remove row" aria-label={`Remove ${row.product_name}`}><Trash2 size={13} /></button></td>
                   </tr>

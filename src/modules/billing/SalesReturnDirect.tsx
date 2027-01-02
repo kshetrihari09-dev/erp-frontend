@@ -373,20 +373,20 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
   const expiryControl = (l: ReturnRow, cls: string) => l.batchChoice === NEW_BATCH
     ? <input type="date" aria-label={`Expiry for ${l.product_name}`} className={cls} style={{ width: '100%', textAlign: 'left' }} value={l.newExpiry} onChange={e => patchRow(l._id, { newExpiry: e.target.value })} />
     : <span className="text-xs text-[var(--text-3)]">{l.batches?.find(b => b.id === l.batchChoice)?.expiry_date || '—'}</span>
-  const rowNote = (l: ReturnRow) => {
+  const rowNote = (l: ReturnRow, withVat = true) => {
     if (!l.product_id) return null
     const sel = l.batches?.find(b => b.id === l.batchChoice)
     const problem = lineProblem(l)
     return (
       <>
         <div className="text-[11px] text-[var(--text-4)]">{l.unit || ''}</div>
-        <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-3)]" onClick={e => e.stopPropagation()}>
+        {withVat && <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-3)]" onClick={e => e.stopPropagation()}>
           <span>VAT %</span>
           <input type="number" inputMode="decimal" min={0} max={100} step="0.01" aria-label={`VAT % of ${l.product_name}`} placeholder="0"
             className="pos-cell-input" style={{ width: 64, textAlign: 'right' }} value={l.taxRate === 0 ? '' : l.taxRate}
             onChange={e => patchRow(l._id, { taxRate: e.target.value === '' ? 0 : Number(e.target.value), taxEdited: true })} />
           <span className="text-[var(--text-4)]">included in the rate</span>
-        </label>
+        </label>}
         {sel?.expired && <div className="text-[11px] text-amber-600">This batch has expired ({sel.expiry_date}).</div>}
         {problem && problem !== 'Loading batches…' && <div className="text-[11px] text-red-600" role="alert">{problem}</div>}
       </>
@@ -520,11 +520,12 @@ export default function SalesReturnDirect({ active, draftId, onDraftHandled, onP
               onChange={handleTableChange}
               onProductsChange={keepProducts}
               showDiscount
+              showVat
               freeQty
               labelInputs
               renderBatch={r => <>{batchSelect(r as ReturnRow, 'pos-cell-input')}{newBatchNoInput(r as ReturnRow, 'pos-cell-input')}</>}
               renderExpiry={r => expiryControl(r as ReturnRow, 'pos-cell-input')}
-              renderRowNote={r => rowNote(r as ReturnRow)}
+              renderRowNote={r => rowNote(r as ReturnRow, false)}
               flashRowId={flashRowId}
               autoScrollToSelected
             />

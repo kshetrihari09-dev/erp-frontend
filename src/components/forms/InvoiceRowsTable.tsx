@@ -58,6 +58,8 @@ export interface InvoiceRow {
   cc_amount:    number
   /** Sale only: VAT % included in the rate. Starts as the product's own VAT, editable per row. Optional so other pages ignore it. */
   taxRate?:     number
+  /** Set once the user types the VAT %, so a later product load does not overwrite it. */
+  taxEdited?:   boolean
 }
 
 export const newRow = (): InvoiceRow => ({
@@ -86,7 +88,7 @@ interface Props {
   showBonus?:    boolean
   showCC?:       boolean
   showDiscount?: boolean
-  /** Sale only: an inline VAT % column (row.taxRate), between Rate (and Disc%) and C.C %. */
+  /** An inline VAT % column (row.taxRate), between Rate (and Disc%) and C.C %. */
   showVat?:      boolean
   showExpiry?:   boolean
   showBatch?:    boolean
@@ -146,7 +148,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
   function update(idx: number, key: keyof InvoiceRow, val: unknown) {
     const next = rows.map((r, i) => {
       if (i !== idx) return r
-      const updated = { ...r, [key]: val }
+      const updated = { ...r, [key]: val, ...(key === 'taxRate' ? { taxEdited: true } : {}) }
       if (key === 'product_id') {
         const p = products.find(x => x.id === val)
         if (p) {
@@ -155,7 +157,8 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
           updated.rate         = mode === 'purchase' ? p.purchase_rate : p.sales_rate
           // CC% belongs to the product just picked — never the previous one's.
           updated.cc_pct       = productCcPct(p)
-          if (mode !== 'purchase') updated.taxRate = Number((p as any).tax_rate ?? p.vat_percent) || 0
+          updated.taxRate = Number((p as any).tax_rate ?? p.vat_percent) || 0
+          updated.taxEdited = false
         }
       }
       const { amount, cc_amount } = calcRowAmount({
@@ -208,7 +211,7 @@ const InvoiceRowsTable = forwardRef<InvoiceRowsTableHandle, Props>(function Invo
         // re-pointed at another product doesn't keep the old product's CC%
         // (the user can still edit it afterwards; see the C.C % input below).
         cc_pct:       productCcPct(p),
-        ...(mode !== 'purchase' ? { taxRate: Number((p as any).tax_rate ?? p.vat_percent) || 0 } : {}),
+        taxRate: Number((p as any).tax_rate ?? p.vat_percent) || 0,
         // A previously-picked batch belongs to the OLD product — carrying
         // it over would silently submit the wrong batch. The new
         // BatchSelect fetches this product's own batches fresh and the

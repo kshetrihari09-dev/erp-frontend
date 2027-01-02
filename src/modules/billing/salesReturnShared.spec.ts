@@ -19,3 +19,14 @@ describe('printing', () => {
     expect(returnToPrintData({ ...base, invoice_no: 'INV-1' }).referenceNo).toBe('INV-1')
   })
 })
+
+import { effectiveVatPct } from './salesReturnShared'
+describe('effectiveVatPct (read-only VAT % on bill-based returns)', () => {
+  it('derives the inclusive rate from what the server priced', () => {
+    expect(effectiveVatPct(13, 113)).toBe('13')
+    expect(effectiveVatPct(10.76, 226)).toBe('5')
+    expect(effectiveVatPct(0, 100)).toBe('')
+    expect(effectiveVatPct(undefined, 100)).toBe('')
+    expect(effectiveVatPct(50, 50)).toBe('')
+  })
+})

@@ -95,12 +95,13 @@ describe('direct return screen', () => {
     await waitFor(() => expect(lastBody('previewDirect').lines[0].tax_rate).toBe(0))  // blank means no VAT
   })
 
-  test('a VAT % outside 0–100 is refused before anything is sent', async () => {
+  test('the inline VAT % column cannot go above 100', async () => {
     setup(); await addProduct(P2)
-    const calls = h.api.previewDirect.mock.calls.length
-    fireEvent.change(screen.getByLabelText('VAT % of Taxed Syrup'), { target: { value: '150' } })
-    await screen.findByText('VAT % must be 0–100')
-    expect(h.api.previewDirect.mock.calls.length).toBe(calls)
+    const vat = screen.getByLabelText('VAT % of Taxed Syrup') as HTMLInputElement
+    expect(vat.closest('td')).not.toBeNull()                                          // a table column, not a note under the product
+    fireEvent.change(vat, { target: { value: '150' } })
+    await waitFor(() => expect(vat.value).toBe('100'))
+    await waitFor(() => expect(lastBody('previewDirect').lines[0].tax_rate).toBe(100))
   })
 
   test('says plainly it is a direct return with no invoice, and nothing can be posted yet', () => {

@@ -51,6 +51,9 @@ import {
   type DiscountScope, type DiscountEntry,
 } from '@/components/forms/discount/discountUtils'
 import { fmt, calcRowAmount, productCcPct } from '@/utils'
+
+/** The product's own VAT %, as the server's product master has it. */
+const vatOf = (p: Product) => Number((p as any).tax_rate ?? p.vat_percent) || 0
 import { formatDisplayDate } from '@/utils/dateSystem'
 import DateSystemInput from '@/components/shared/DateSystemInput'
 import { PAYMENT_MODES } from '@/constants'
@@ -207,6 +210,7 @@ export default function PurchasePage() {
     row.product_name = p.name
     row.rate         = p.purchase_rate
     row.cc_pct       = productCcPct(p)
+    row.taxRate      = vatOf(p)
     const { amount, cc_amount } = calcRowAmount({
       qty: row.qty, rate: Number(row.rate), bonus: 0,
       discount_pct: 0, cc_pct: Number(row.cc_pct) || 0,
@@ -297,12 +301,20 @@ export default function PurchasePage() {
   const ccTotal          = rows.reduce((s, r) => s + (Number(r.cc_amount) || 0), 0)
   const itemCount        = rows.filter(r => r.product_id).length
 
-  const { totalDiscount: discountAmt } = computeItemDiscounts(
+  const { totalDiscount: discountAmt, pctById: discountPctById } = computeItemDiscounts(
     rows, products, discountScope, invoiceDiscount, companyDiscounts, productDiscounts,
   )
   // Display only — the server recomputes the authoritative round off
   // (same nearest-whole-number rule) and saves it with the bill.
   const { roundOff, grandTotal } = computeTotals(rows, discountAmt)
+  // VAT is included in the rates (inclusive), so it never changes the total; this is the part of it that is VAT (input VAT).
+  // Display only: the server recomputes it from the same lines when the bill is posted.
+  const vatTotal = Math.round(rows.filter(r => r.product_id).reduce((s, r) => {
+    const t = Number(r.taxRate) || 0
+    if (!(t > 0)) return s
+    const { amount } = calcRowAmount({ qty: Number(r.qty) || 0, rate: Number(r.rate) || 0, bonus: Number(r.bonus) || 0, discount_pct: discountPctById[r._id] || 0, cc_pct: Number(r.cc_pct) || 0 })
+    return s + amount * t / (100 + t)
+  }, 0) * 100) / 100
 
   const supplierInitials = selectedSupplier?.name
     ? selectedSupplier.name.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()
@@ -347,6 +359,7 @@ export default function PurchasePage() {
         rate:         Number(r.rate),
         cc_pct:       Number(r.cc_pct)  || 0,
         discount_pct: pctById[r._id] || 0,
+        tax_rate:     Number(r.taxRate) || 0,
         amount:       r.amount,
       })),
     }
@@ -665,6 +678,7 @@ export default function PurchasePage() {
               <div className="w-full mt-4 space-y-0.5">
                 <SummaryRow label="Sub Total"     value={fmt(subtotal)} />
                 <SummaryRow label="Discount"      value={`-${fmt(discountAmt)}`} muted={discountAmt === 0} />
+                <SummaryRow label="VAT incl."      value={fmt(vatTotal)} muted={vatTotal === 0} />
                 <SummaryRow label="Round Off"     value={`${roundOff >= 0 ? '+' : '-'}${fmt(Math.abs(roundOff))}`} muted={roundOff === 0} />
                 <SummaryRow label="Total Payable" value={fmt(grandTotal)} highlight large />
               </div>
@@ -708,6 +722,7 @@ export default function PurchasePage() {
                 showBonus
                 showCC
                 showDiscount={false}
+                showVat
                 mode="purchase"
                 onBarcodeRowResolved={() => unifiedInputRef.current?.focus()}
                 flashRowId={flashRowId}
@@ -760,7 +775,7 @@ export default function PurchasePage() {
                           // row's previous one) and drives cc_amount below.
                           const cc_pct = productCcPct(p)
                           const { amount, cc_amount } = reCalc({ rate: Number(p.purchase_rate), cc_pct })
-                          updateRow({ product_id: p.id, product_name: p.name, rate: p.purchase_rate, cc_pct, amount, cc_amount, batch_no: '', expiry: '' })
+                          updateRow({ product_id: p.id, product_name: p.name, rate: p.purchase_rate, cc_pct, taxRate: vatOf(p), taxEdited: false, amount, cc_amount, batch_no: '', expiry: '' })
                           setProducts(prev => prev.some(x => x.id === p.id) ? prev : [...prev, p])
                         }}
                         onCreated={p => setProducts(prev => prev.some(x => x.id === p.id) ? prev : [...prev, p])}
@@ -780,6 +795,19 @@ export default function PurchasePage() {
                           }}
                         />
                       </div>
+                      {row.product_id && (
+                        <div className="pmic-row2-cc-wrap">
+                          <span className="pmic-row2-cc-label">VAT%</span>
+                          <input
+                            type="number" inputMode="decimal" min={0} max={100} step="0.01"
+                            className="pmic-row2-cc-input"
+                            aria-label={`VAT % of ${row.product_name || 'item'}`}
+                            value={!row.taxRate ? '' : row.taxRate}
+                            placeholder="0"
+                            onChange={e => updateRow({ taxRate: e.target.value === '' ? 0 : Math.min(100, Math.max(0, Number(e.target.value))), taxEdited: true })}
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <QtyGate
@@ -909,6 +937,7 @@ export default function PurchasePage() {
               <div className="pos-mobile-only w-full space-y-0.5 mb-4">
                 <SummaryRow label="Sub Total"     value={fmt(subtotal)} />
                 <SummaryRow label="Discount"      value={`-${fmt(discountAmt)}`} muted={discountAmt === 0} />
+                <SummaryRow label="VAT incl."      value={fmt(vatTotal)} muted={vatTotal === 0} />
                 <SummaryRow label="Round Off"     value={`${roundOff >= 0 ? '+' : '-'}${fmt(Math.abs(roundOff))}`} muted={roundOff === 0} />
                 <SummaryRow label="Total Payable" value={fmt(grandTotal)} highlight large />
               </div>
@@ -1066,6 +1095,7 @@ export default function PurchasePage() {
               </div>
               <SummaryRow label="Subtotal"      value={fmt(subtotal - ccTotal)} />
               <SummaryRow label="Discount"      value={`-${fmt(discountAmt)}`} muted={discountAmt === 0} />
+              <SummaryRow label="VAT incl."      value={fmt(vatTotal)} muted={vatTotal === 0} />
               <SummaryRow label="CC Charge"     value={fmt(ccTotal)} muted={ccTotal === 0} />
               <SummaryRow label="Round Off"     value={`${roundOff >= 0 ? '+' : '-'}${fmt(Math.abs(roundOff))}`} muted={roundOff === 0} />
               <SummaryRow label="Total Payable" value={fmt(grandTotal)} highlight large />
